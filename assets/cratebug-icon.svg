@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 40 40">
+  <rect x="1" y="1" width="38" height="38" rx="9" fill="#2B2723"/>
+  <g transform="translate(20 20.4) scale(.82) translate(-20 -20.9)">
+    <g fill="none" stroke="#EDE6DA" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M17.4 12.6Q17.1 8 14 7M22.6 12.6Q22.9 8 26 7" stroke-width="1.5"/>
+    </g>
+    <circle cx="14" cy="7" r="1.15" fill="#EDE6DA"/>
+    <circle cx="26" cy="7" r="1.15" fill="#EDE6DA"/>
+    <path d="M12.2 18.5a7.8 7.8 0 0 1 15.6 0Z" fill="#E2806A"/>
+    <path d="M20 11.6v3.5" fill="none" stroke="#2A1A14" stroke-opacity=".3" stroke-linecap="round"/>
+    <circle cx="15.2" cy="14.4" r=".95" fill="#2A1A14" fill-opacity=".45"/>
+    <circle cx="24.8" cy="14.4" r=".95" fill="#2A1A14" fill-opacity=".45"/>
+    <circle cx="17" cy="15.6" r="1.25" fill="#2A1A14"/>
+    <circle cx="23" cy="15.6" r="1.25" fill="#2A1A14"/>
+    <g fill="none" stroke="#EDE6DA" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M5.5 24.1h29M5.5 29.5h29" stroke-width="1.5" stroke-opacity=".42"/>
+      <rect x="5.5" y="18.5" width="29" height="16.5" rx="3.4" stroke-width="2.4"/>
+    </g>
+  </g>
+</svg>

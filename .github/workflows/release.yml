@@ -1,0 +1,144 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to build and release (e.g. v0.1.0)'
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    name: Resolve release metadata
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.value }}
+      prerelease: ${{ steps.tag.outputs.prerelease }}
+
+    steps:
+      - name: Resolve the tag
+        id: tag
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          DISPATCH_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
+            TAG="${DISPATCH_TAG}"
+          else
+            TAG="${REF_NAME}"
+          fi
+          if [[ ! "${TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-.*)?$ ]]; then
+            echo "Tag '${TAG}' does not match vMAJOR.MINOR.PATCH" >&2
+            exit 1
+          fi
+          PRERELEASE="false"
+          if [[ "${TAG}" == *-* ]]; then
+            PRERELEASE="true"
+          fi
+          echo "value=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
+
+  build-windows:
+    name: Build Windows
+    needs: resolve
+    runs-on: windows-2025
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.resolve.outputs.tag }}
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Set up .NET for Pakvals
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Install NSIS
+        shell: pwsh
+        run: |
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
+            choco install nsis --no-progress -y
+          }
+          foreach ($directory in @('C:\Program Files (x86)\NSIS', 'C:\Program Files\NSIS')) {
+            if (Test-Path $directory) {
+              $directory | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+            }
+          }
+
+      - name: Build the installer and the portable zip
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+        run: ./installer/build.ps1 -Tag $env:RELEASE_TAG
+
+      - name: Upload the installer and the zip
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: |
+            build/cratebug-*-windows-amd64-setup.exe
+            build/cratebug-windows-amd64.zip
+          if-no-files-found: error
+
+  publish:
+    name: Publish release
+    needs: [resolve, build-windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Download the installer and the zip
+        uses: actions/download-artifact@v8
+        with:
+          name: windows
+          path: release-assets/
+
+      - name: Write the release notes
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+        run: |
+          cat > "${RUNNER_TEMP}/notes.md" <<EOF
+          Cratebug ${RELEASE_TAG}
+
+          Run the installer, or unzip the portable build and run \`cratebug.exe\`. The installer offers the .NET 10 runtime when it is missing.
+
+          Cratebug is MIT licensed. The bundled Pakvals is GPL-3.0; see \`Pakvals-LICENSE\` and \`Pakvals-NOTICE.md\`.
+          EOF
+
+      - name: Create or update the GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+          RELEASE_PRERELEASE: ${{ needs.resolve.outputs.prerelease }}
+        run: |
+          if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
+            gh release upload "${RELEASE_TAG}" release-assets/* --clobber
+          else
+            ARGS=(release create "${RELEASE_TAG}" release-assets/* --title "Cratebug ${RELEASE_TAG}" --notes-file "${RUNNER_TEMP}/notes.md")
+            if [ "${RELEASE_PRERELEASE}" = "true" ]; then
+              ARGS+=(--prerelease)
+            fi
+            gh "${ARGS[@]}"
+          fi

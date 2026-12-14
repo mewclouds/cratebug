@@ -1,0 +1,9 @@
+.DS_Store
+/build/
+/cratebug
+/cratebug-gtk
+/cratebug-viva
+/Pakvals*
+/worker-*
+/*.cratebug-new
+/*.cratebug-old

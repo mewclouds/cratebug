@@ -1,0 +1,620 @@
+package main
+
+import (
+	_ "embed"
+	"fmt"
+	"log"
+	"os"
+	"runtime"
+	"time"
+
+	"cratebug-viva/icons"
+	"cratebug-viva/internal/library"
+	"cratebug-viva/internal/workspace"
+
+	vapp "github.com/vivaui/viva/app"
+	"github.com/vivaui/viva/app/iconpng"
+	"github.com/vivaui/viva/gfx"
+	"github.com/vivaui/viva/ui"
+)
+
+const (
+	sidebarDefault    = 236
+	sidebarRail       = 58
+	sidebarMin        = 190
+	sidebarMax        = 320
+	sidebarPadding    = 10
+	inspectorDefault  = 340
+	inspectorMin      = 310
+	inspectorMax      = 440
+	dockPageMin       = 600
+	sidebarTransition = 160 * time.Millisecond
+	panelDivider      = 6
+	panelMargin       = 8
+	titlebarHeight    = 30
+)
+
+// Tests replace these system calls when they need to drive a window event.
+var (
+	nativeAppearance   = vapp.SetNativeAppearance
+	systemReduceMotion = vapp.ReduceMotion
+	openModFiles       = vapp.OpenFiles
+	openModDirectory   = vapp.OpenDirectory
+)
+
+type libraryStatus int
+
+const (
+	statusNone libraryStatus = iota
+	statusLoading
+	statusReady
+	statusFailed
+)
+
+type libraryLocation struct {
+	Path          string
+	Status        libraryStatus
+	Failure       string
+	Rejected      int
+	SaveError     string
+	CharacterNote string
+	Unchecked     int
+}
+
+func (l *libraryLocation) loading() bool { return l.Status == statusLoading }
+func (l *libraryLocation) ready() bool   { return l.Status == statusReady }
+
+func (l *libraryLocation) notices() []string {
+	var notices []string
+	if l.SaveError != "" {
+		notices = append(notices, l.SaveError)
+	}
+	if l.Status == statusReady {
+		if l.Rejected > 0 {
+			notices = append(notices, "Skipped "+plural(l.Rejected, "file", "files")+".")
+		}
+		if l.CharacterNote != "" {
+			notices = append(notices, l.CharacterNote)
+		}
+	}
+	return notices
+}
+
+const focusSearch = "search"
+
+type app struct {
+	prefs  Preferences
+	p      palette
+	ground gfx.Color
+
+	page        Page
+	scope       Scope
+	stateFilter StateFilter
+	category    int
+	order       Order
+	query       string
+
+	mods                []Mod
+	conflictGroups      []conflictGroup
+	watch               *ui.EffectState[string, watchKey]
+	watchGeneration     int
+	scanFrameSerial     int
+	baselineCache       string
+	baselineVersion     int
+	conflictUnavailable int
+	folders             Folders
+	folderCounts        map[Folder]int
+	expanded            map[Folder]bool
+	location            libraryLocation
+
+	selected    map[int]bool
+	inspected   int
+	rangeAnchor int
+	version     int
+	applied     view
+	appliedAt   int
+	visible     []int
+	duplicates  map[int]bool
+	list        ui.ListState
+
+	collapsed      bool
+	sidebarWidth   float32
+	inspectorWidth float32
+	sidebarDrag    ui.DragState
+	inspectorDrag  ui.DragState
+	drawer         bool
+	wasDocked      bool
+	focus          string
+	systemMotion   bool
+
+	settingsTab int
+	op          *operation
+	folderEdit  *folderEditor
+	filesFor    int
+	filesOpen   bool
+	modDrag     ui.DragState
+	folderDrag  ui.DragState
+	folderIDs   map[gfx.ID]Folder
+	menu        menus
+	files       map[int][]bundleFile
+	entries     map[int]library.Entry
+	work        *ui.EffectState[[]workspace.Bundle, *workspaceTask]
+	workTask    *workspaceTask
+	drop        ui.FileDropState
+	toaster     ui.Toaster
+	portraits   map[string]gfx.Bitmap
+	load        *ui.EffectState[scanResult, scanRequest]
+	loadKey     scanRequest
+	update      updater
+	width       float32
+}
+
+func newApp() *app {
+	a := &app{
+		sidebarWidth:   sidebarDefault,
+		inspectorWidth: inspectorDefault,
+		systemMotion:   systemReduceMotion(),
+		expanded:       map[Folder]bool{},
+		selected:       map[int]bool{},
+		portraits:      loadPortraits(),
+		folderIDs:      map[gfx.ID]Folder{},
+	}
+	a.prefs = newPreferences(a.systemMotion)
+	a.toaster.Position = ui.ToastBottomCenter
+	a.list.Key = func(i int) int { return a.mods[a.visible[i]].ID }
+	a.list.Label = func(i int) string { return a.mods[a.visible[i]].Name }
+	a.load = newScan()
+	a.watch = ui.NewEffectKeyed(runWatch)
+	a.work = ui.NewEffectKeyed(runWorkspaceTask)
+	a.update.effect = newUpdate(&a.update.received)
+	a.update.key = updateRequest{Kind: updateChecking, Serial: 1}
+	a.applyPreferences()
+	a.startup()
+	return a
+}
+
+func (a *app) applyPreferences() {
+	dark := a.prefs.dark()
+	a.p = newPalette(dark, a.prefs.Accent, a.prefs.effectiveStyleAt(nowFunc()), a.prefs.ReduceMotion)
+	a.ground = a.p.Sidebar
+	if dark {
+		nativeAppearance(vapp.AppearanceDark)
+	} else {
+		nativeAppearance(vapp.AppearanceLight)
+	}
+}
+
+func (a *app) touch() { a.version++ }
+
+func (a *app) available() bool {
+	return a.location.ready() || (a.location.loading() && len(a.mods) > 0)
+}
+
+func (a *app) findMod(id int) *Mod {
+	for i := range a.mods {
+		if a.mods[i].ID == id {
+			return &a.mods[i]
+		}
+	}
+	return nil
+}
+
+func (a *app) currentView() view {
+	return view{Scope: a.scope, State: a.stateFilter, Category: a.category, Order: a.order, Query: a.query}
+}
+
+// refresh recomputes the visible rows when the view or the library changed.
+func (a *app) refresh() {
+	current := a.currentView()
+	if a.visible != nil && current == a.applied && a.appliedAt == a.version {
+		return
+	}
+	if a.folderCounts == nil || a.appliedAt != a.version {
+		a.folderCounts = countFolderMods(a.folders, a.mods)
+		a.duplicates = duplicateIDs(a.mods)
+	}
+	a.visible = visibleMods(a.mods, &a.folders, a.duplicates, current)
+	if a.visible == nil {
+		a.visible = []int{}
+	}
+	a.applied, a.appliedAt = current, a.version
+	shown := map[int]bool{}
+	for _, index := range a.visible {
+		shown[a.mods[index].ID] = true
+	}
+	for id := range a.selected {
+		if !shown[id] {
+			delete(a.selected, id)
+		}
+	}
+	if !shown[a.inspected] {
+		a.inspected = 0
+	}
+	if !shown[a.rangeAnchor] {
+		a.rangeAnchor = 0
+	}
+	a.list.Select(a.rowOf(a.inspected))
+}
+
+func (a *app) rowOf(id int) int {
+	for row, index := range a.visible {
+		if a.mods[index].ID == id {
+			return row
+		}
+	}
+	return -1
+}
+
+func (a *app) visibleIDs() []int {
+	ids := make([]int, len(a.visible))
+	for row, index := range a.visible {
+		ids[row] = a.mods[index].ID
+	}
+	return ids
+}
+
+func (a *app) resetSelection() {
+	clear(a.selected)
+	a.inspected, a.rangeAnchor = 0, 0
+	a.drawer = false
+	a.list.ScrollTo(0, ui.ListStart)
+	a.touch()
+}
+
+func (a *app) clearSelection() {
+	clear(a.selected)
+	a.rangeAnchor = 0
+}
+
+func (a *app) clearFilters() {
+	a.stateFilter, a.category = stateAll, 0
+}
+
+func (a *app) openScope(scope Scope) {
+	if a.scope != scope {
+		a.scope = scope
+		a.clearFilters()
+		a.resetSelection()
+	}
+	a.page = PageLibrary
+}
+
+func (a *app) sidebarTarget() float32 {
+	if a.collapsed {
+		return sidebarRail
+	}
+	return a.sidebarWidth
+}
+
+func (a *app) docked() bool {
+	return a.width-(a.sidebarTarget()+a.inspectorWidth) >= dockPageMin
+}
+
+func (a *app) controlHeight() float32 {
+	if a.prefs.Compact {
+		return compactControlHeight
+	}
+	return controlHeight
+}
+
+func (a *app) selectRange(id int, keep bool) {
+	ids := a.visibleIDs()
+	anchor := a.rangeAnchor
+	if anchor == 0 {
+		anchor = a.inspected
+	}
+	if anchor == 0 {
+		anchor = id
+	}
+	a.rangeAnchor = anchor
+	start, end := a.rowOf(anchor), a.rowOf(id)
+	if start < 0 || end < 0 {
+		return
+	}
+	if start > end {
+		start, end = end, start
+	}
+	if !keep {
+		clear(a.selected)
+	}
+	for _, each := range ids[start : end+1] {
+		a.selected[each] = true
+	}
+	a.inspected = id
+}
+
+func (a *app) toggleSelection(id int) {
+	if a.selected[id] {
+		delete(a.selected, id)
+	} else {
+		a.selected[id] = true
+	}
+	a.rangeAnchor = id
+}
+
+func (a *app) selectMod(id int, modifiers gfx.Modifiers) {
+	switch {
+	case modifiers&gfx.ModifierShift != 0:
+		a.selectRange(id, modifiers&(gfx.ModifierControl|gfx.ModifierMeta) != 0)
+	case modifiers&(gfx.ModifierControl|gfx.ModifierMeta) != 0:
+		a.toggleSelection(id)
+	default:
+		a.inspected, a.rangeAnchor = id, id
+		if !a.docked() {
+			a.drawer = true
+		}
+	}
+}
+
+// requestSearchFocus asks for the search field's focus. FocusBind is
+// edge-triggered and the bound value is never cleared when focus moves to
+// an unbound control, so reset it first and set it again after the paint:
+// every request is then a fresh edge.
+func (a *app) requestSearchFocus(c ui.C) {
+	a.page = PageLibrary
+	a.focus = ""
+	c.After(func() { a.focus = focusSearch })
+	c.Canvas().RequestFrame()
+}
+
+func (a *app) shortcuts(c ui.C) {
+	if a.op != nil || a.folderEdit != nil || a.filesOpen || a.drawer {
+		return
+	}
+	if ui.Shortcut(c, ui.Primary, "k") {
+		a.requestSearchFocus(c)
+	}
+	if ui.Shortcut(c, ui.Primary, "b") {
+		a.collapsed = !a.collapsed
+	}
+	if a.page == PageLibrary && ui.Shortcut(c, 0, "escape") {
+		switch {
+		case a.query != "":
+			a.query = ""
+		case len(a.selected) > 0:
+			a.clearSelection()
+		default:
+			a.inspected = 0
+			a.list.Select(-1)
+		}
+	}
+	docked := a.docked()
+	if a.wasDocked && !docked && a.page == PageLibrary && a.inspected != 0 {
+		a.drawer = true
+	}
+	a.wasDocked = docked
+}
+
+func (a *app) view(c ui.C) {
+	if style := a.prefs.effectiveStyleAt(nowFunc()); style != a.p.Style {
+		a.applyPreferences()
+	}
+	a.width = c.Bounds().Width
+	a.loading(c)
+	a.workspaceWork(c)
+	a.updating(c)
+	if a.location.ready() && a.workTask == nil && a.op == nil && a.folderEdit == nil && a.location.Path != "" {
+		ui.Effect(c, a.watch, watchKey{Path: a.location.Path, Generation: a.watchGeneration, Baseline: a.libraryBaseline()})
+		if changed, err, done := a.watch.Take(); done && err == nil && changed != "" {
+			a.watchGeneration++
+			a.rescan()
+		}
+	}
+	if a.location.loading() && a.scanFrameSerial != a.loadKey.Serial {
+		// A scan started after loading ran needs one more frame to declare its effect.
+		a.scanFrameSerial = a.loadKey.Serial
+		c.Canvas().RequestFrame()
+	}
+	a.shortcuts(c)
+	a.refresh()
+	top := float32(panelMargin)
+	if runtime.GOOS == "darwin" {
+		top = titlebarHeight
+	}
+	shell := ui.Row(c).Fill().PadTop(top)
+	if len(a.p.Backdrop) > 0 {
+		shell = shell.GradientStops(ui.ToBottomRight, gfx.Stop(0, a.p.Backdrop[0]), gfx.Stop(0.55, a.p.Backdrop[1]), gfx.Stop(1, a.p.Backdrop[2]))
+	}
+	shell.Children(func() {
+		a.sidebar(c)
+		if !a.collapsed {
+			if width, ok := a.resizeHandle(c, &a.sidebarDrag, "Resize sidebar"); ok {
+				a.sidebarWidth = min(max(width, sidebarMin), sidebarMax)
+			}
+		}
+		ui.Row(c).Grow(1).Shrink(1).MarginRight(panelMargin).MarginBottom(panelMargin).Radius(a.p.CardRadius).
+			Background(a.p.Background).Clip().Children(func() {
+			switch a.page {
+			case PageSettings:
+				a.settingsView(c)
+			default:
+				a.libraryView(c)
+			}
+		})
+	})
+	if runtime.GOOS == "darwin" {
+		ui.Row(c).Absolute().Top(0).Left(0).Right(0).Height(titlebarHeight).MovesWindow()
+	}
+	a.particles(c)
+	a.dragGhost(c)
+	a.inspectorDrawer(c)
+	a.operationDialog(c)
+	a.folderDialog(c)
+	a.filesDialog(c)
+	ui.Toasts(c, &a.toaster)
+}
+
+// resizeHandle is the grip between two panels. It reports the pointer's x while it is dragged.
+func (a *app) resizeHandle(c ui.C, drag *ui.DragState, label string) (float32, bool) {
+	grip := a.p.MutedForeground.WithAlpha(0.4)
+	handle := ui.Row(c).Width(panelDivider).Shrink(0).Center().
+		HitWith(ui.ID(c), label, gfx.HitOptions{Cursor: gfx.PointerCursorResizeHorizontal}).DragSource(drag)
+	handle.Children(func() {
+		ui.Row(c).Size(3, 40).Radius(2).StateFrom(handle).Hover(ui.Look{}.Background(grip)).Pressed(ui.Look{}.Background(grip))
+	})
+	if drag.Dragging() {
+		c.Canvas().RequestFrame()
+		return drag.At().X, true
+	}
+	return 0, false
+}
+
+func clamp01(value float32) float32 { return min(max(value, 0), 1) }
+
+func (a *app) sidebar(c ui.C) {
+	p := &a.p
+	target := a.sidebarTarget()
+	width := target
+	if !a.prefs.ReduceMotion && !a.sidebarDrag.Dragging() {
+		width = c.Canvas().Animate(ui.ID(c), 0, target, gfx.Motion{Duration: sidebarTransition, Easing: gfx.EaseInOut})
+	}
+	fraction := (width - sidebarRail) / (a.sidebarWidth - sidebarRail)
+	labels := clamp01((fraction - 0.38) / 0.44)
+	folderOpacity := clamp01((fraction - 0.25) / 0.60)
+	height := a.controlHeight()
+
+	ui.Column(c).Width(width).Shrink(0).Clip().PadX(sidebarPadding).PadBottom(sidebarPadding).Gap(2).Children(func() {
+		ui.Row(c).Height(48).MarginBottom(6).Gap(10).Items(ui.Center).Children(func() {
+			if a.collapsed {
+				expand := ui.Row(c).Size(sidebarRail-2*sidebarPadding, sidebarRail-2*sidebarPadding).Center().Radius(p.ButtonRadius).
+					Hit(ui.ID(c), "Expand sidebar").Tooltip("Expand sidebar (Ctrl+B)")
+				a.interactive(expand, p.SurfaceHover, p.SurfaceActive)
+				if expand.Children(func() { a.mark(c, 26) }).Clicked() {
+					a.collapsed = false
+				}
+				return
+			}
+			ui.Row(c).PadLeft(6).Shrink(0).Children(func() { a.mark(c, 26) })
+			ui.Column(c).Grow(1).Shrink(1).Opacity(labels).Children(func() {
+				ui.Text(c, "cratebug").FontSize(15).Weight(gfx.WeightMedium).Ellipsis()
+				ui.Text(c, "Marvel Rivals").FontSize(11.5).Color(p.Subtle).Ellipsis()
+			})
+			if a.iconButton(c, icons.PanelLeft, "Collapse sidebar (Ctrl+B)").Clicked() {
+				a.collapsed = true
+			}
+		})
+		if a.navButton(c, "Search mods", icons.Search, -1, false, labels, nil).Height(height).Tooltip("Search mods (Ctrl+K)").Clicked() {
+			a.requestSearchFocus(c)
+		}
+		library := a.page == PageLibrary
+		if a.navButton(c, "Library", icons.LayoutGrid, len(a.mods), library && a.scope.Kind == scopeAll, labels, nil).Height(height).Clicked() {
+			a.openScope(Scope{})
+		}
+		if a.available() {
+			flagged := 0
+			for i := range a.mods {
+				if a.mods[i].Conflict {
+					flagged++
+				}
+			}
+			if a.navButton(c, "Conflicts", icons.TriangleAlert, flagged, library && a.scope.Kind == scopeConflicts, labels, nil).Height(height).Clicked() {
+				a.openScope(Scope{Kind: scopeConflicts})
+			}
+		}
+		if a.collapsed && folderOpacity <= 0 {
+			if a.navButton(c, "Folders", icons.Folder, -1, library && a.scope.Kind == scopeFolder, 0, nil).Height(height).Clicked() {
+				a.collapsed = false
+			}
+		}
+		ui.Column(c).Grow(1).Shrink(1).Clip().Children(func() {
+			if folderOpacity > 0 {
+				ui.Column(c).Width(a.sidebarWidth - 2*sidebarPadding).FillHeight().Opacity(folderOpacity).Children(func() {
+					a.folderRows(c)
+				})
+			}
+		})
+		ui.Column(c).Gap(2).PadTop(8).Children(func() {
+			if a.collapsed && a.update.phase != updateIdle {
+				ui.Row(c).Center().Children(func() { a.updateControl(c) })
+			}
+			ui.Row(c).Gap(2).Items(ui.Center).Children(func() {
+				if a.navButton(c, "Settings", icons.Settings, -1, a.page == PageSettings, labels, nil).Grow(1).Height(height).Clicked() {
+					a.page = PageSettings
+				}
+				if !a.collapsed {
+					a.updateControl(c)
+				}
+			})
+		})
+	})
+}
+
+// navButton is a sidebar row. count below zero hides the count; accessory declares a trailing control.
+func (a *app) navButton(c ui.C, label string, icon gfx.Icon, count int, active bool, labels float32, accessory func()) ui.Box {
+	row := ui.Row(c.Key(label))
+	return a.navFill(c, row, ui.ID(c), label, icon, count, active, labels, accessory)
+}
+
+// navFill dresses row as a sidebar row whose identity is id.
+func (a *app) navFill(c ui.C, row ui.Box, id gfx.ID, label string, icon gfx.Icon, count int, active bool, labels float32, accessory func()) ui.Box {
+	p := &a.p
+	row.Height(controlHeight).PadX(sidebarPadding).Items(ui.Center).Radius(p.ButtonRadius).
+		HitWith(id, label, gfx.HitOptions{Selected: active})
+	iconColor, textColor, weight := p.MutedForeground, p.MutedForeground, gfx.WeightRegular
+	if active {
+		row.Background(p.NavActive)
+		iconColor, textColor, weight = p.Primary, p.Foreground, gfx.WeightMedium
+	}
+	if labels <= 0 {
+		row.Tooltip(label)
+	}
+	a.interactive(row, p.Surface, p.SurfaceHover)
+	return row.Children(func() {
+		ui.Row(c).Width(18).Shrink(0).Center().Children(func() {
+			ui.Icon(c, icon).Size(iconSize, iconSize).Color(iconColor)
+		})
+		if labels <= 0 {
+			return
+		}
+		ui.Text(c, label).Grow(1).Shrink(1).PadLeft(10).PadRight(8).FontSize(secondarySize).Weight(weight).Color(textColor).Ellipsis().Opacity(labels)
+		if accessory != nil {
+			ui.Row(c).Shrink(0).MarginRight(4).Children(accessory)
+		}
+		if count >= 0 {
+			ui.Text(c, fmt.Sprint(count)).Shrink(0).FontSize(smallSize).Color(p.Subtle).Opacity(labels)
+		}
+	})
+}
+
+//go:embed assets/cratebug-icon.png
+var iconPNG []byte
+
+//go:embed assets/cratebug-icon-christmas.png
+var christmasIconPNG []byte
+
+func config() vapp.Config {
+	mode := vapp.WindowTitled
+	if runtime.GOOS == "darwin" {
+		mode = vapp.WindowCustomTitlebar
+	}
+	png := iconPNG
+	if savedEffectiveStyle() == styleChristmas {
+		png = christmasIconPNG
+	}
+	icon, err := iconpng.Decode(png)
+	if err != nil {
+		log.Printf("window icon: %v", err)
+	}
+	return vapp.Config{Title: "Cratebug", Icon: icon, Width: 1280, Height: 840, MinWidth: 920, MinHeight: 620, WindowMode: mode}
+}
+
+// The window's event loop must own the process main thread.
+func init() { runtime.LockOSThread() }
+
+func (a *app) pageConfig() ui.PageConfig {
+	return ui.PageConfig{View: a.view, Theme: &a.p.Theme, Background: &a.ground}
+}
+
+func main() {
+	staging, relaunch := relaunched()
+	if err := acquireLock(relaunch); err != nil {
+		log.Fatal(err)
+	}
+	removeOldFiles()
+	if relaunch {
+		os.RemoveAll(staging)
+	}
+	if err := ui.Run(config(), newApp().pageConfig()); err != nil {
+		log.Fatal(err)
+	}
+}

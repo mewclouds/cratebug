@@ -1,0 +1,470 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"hash/fnv"
+	"image"
+	"image/draw"
+	"io/fs"
+	"log"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+
+	"cratebug-viva/internal/library"
+	"cratebug-viva/internal/workspace"
+
+	"golang.org/x/image/webp"
+
+	"github.com/vivaui/viva/gfx"
+	"github.com/vivaui/viva/ui"
+)
+
+//go:embed assets/*.webp
+var assets embed.FS
+
+var portraitNames = map[string]bool{}
+
+func hasPortrait(key string) bool { return portraitNames[key] }
+
+func loadPortraits() map[string]gfx.Bitmap {
+	entries, err := assets.ReadDir("assets")
+	if err != nil {
+		log.Fatal(err)
+	}
+	portraits := map[string]gfx.Bitmap{}
+	for index, each := range entries {
+		data, err := assets.ReadFile("assets/" + each.Name())
+		if err != nil {
+			log.Fatal(err)
+		}
+		decoded, err := webp.Decode(bytes.NewReader(data))
+		if err != nil {
+			log.Fatalf("%s: %v", each.Name(), err)
+		}
+		bounds := decoded.Bounds()
+		rgba := image.NewRGBA(bounds)
+		draw.Draw(rgba, bounds, decoded, bounds.Min, draw.Src)
+		for i := 0; i < len(rgba.Pix); i += 4 {
+			rgba.Pix[i], rgba.Pix[i+2] = rgba.Pix[i+2], rgba.Pix[i]
+		}
+		key := strings.TrimSuffix(each.Name(), ".webp")
+		portraits[key] = gfx.Bitmap{Pix: rgba.Pix, Width: bounds.Dx(), Height: bounds.Dy(), Stride: rgba.Stride, ID: uint64(index + 1), Version: 1}
+		portraitNames[key] = true
+	}
+	return portraits
+}
+
+func (a *app) fileRows(item *Mod) []bundleFile {
+	if rows, ok := a.files[item.ID]; ok {
+		return rows
+	}
+	return item.bundleFileRows()
+}
+
+const settingsVersion = 1
+
+type settingsFile struct {
+	Version     int               `json:"version"`
+	LibraryPath *string           `json:"library_path"`
+	Preferences *savedPreferences `json:"preferences,omitempty"`
+}
+
+type savedPreferences struct {
+	Appearance        Appearance `json:"appearance"`
+	Accent            Accent     `json:"accent"`
+	Compact           bool       `json:"compact"`
+	ReduceMotion      bool       `json:"reduce_motion"`
+	ConfirmationDelay bool       `json:"confirmation_delay"`
+	Style             ThemeStyle `json:"style"`
+	StylePinned       *bool      `json:"style_pinned,omitempty"`
+	SeasonalSurprises *bool      `json:"seasonal_surprises,omitempty"`
+}
+
+func (a *app) storePreferences() {
+	settings, err := loadSettings()
+	if err == nil {
+		prefs := a.prefs
+		settings.Preferences = &savedPreferences{prefs.Appearance, prefs.Accent, prefs.Compact, prefs.ReduceMotion, prefs.ConfirmationDelay, prefs.Style, &prefs.StylePinned, &prefs.SeasonalSurprises}
+		err = saveSettings(settings)
+	}
+	if err != nil {
+		a.showError("Could not save preferences", err)
+	}
+}
+
+func settingsPath() (string, error) {
+	directory := os.Getenv("LOCALAPPDATA")
+	if runtime.GOOS != "windows" || directory == "" {
+		var err error
+		if directory, err = os.UserConfigDir(); err != nil {
+			return "", err
+		}
+	}
+	current := filepath.Join(directory, "Cratebug", "settings.json")
+	if _, err := os.Stat(filepath.Dir(current)); errors.Is(err, fs.ErrNotExist) {
+		for _, legacyName := range []string{"Cratebug Desktop", "Cratebug Viva"} {
+			legacyDir := filepath.Join(directory, legacyName)
+			if _, err := os.Stat(legacyDir); err == nil {
+				_ = os.Rename(legacyDir, filepath.Dir(current))
+				break
+			}
+		}
+	}
+	return current, nil
+}
+
+// loadSettings never fails on a corrupt file: the bad primary is renamed
+// aside to settings.json.corrupt, the last-known-good .bak is restored
+// (and rewritten as the primary), and a fresh document is the last resort.
+// A corrupt settings file must never block the app from starting.
+func loadSettings() (settingsFile, error) {
+	fresh := settingsFile{Version: settingsVersion}
+	path, err := settingsPath()
+	if err != nil {
+		return fresh, err
+	}
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return fresh, nil
+	}
+	if err != nil {
+		return fresh, err
+	}
+	if settings, decodeErr := decodeSettings(data); decodeErr == nil {
+		return settings, nil
+	}
+	_ = os.Rename(path, path+".corrupt")
+	if backup, backupErr := os.ReadFile(path + ".bak"); backupErr == nil {
+		if settings, decodeErr := decodeSettings(backup); decodeErr == nil {
+			_ = os.WriteFile(path, backup, 0o644)
+			return settings, nil
+		}
+	}
+	return fresh, nil
+}
+
+func decodeSettings(data []byte) (settingsFile, error) {
+	var settings settingsFile
+	if err := json.Unmarshal(data, &settings); err != nil {
+		return settings, err
+	}
+	if settings.Version != settingsVersion {
+		return settings, fmt.Errorf("unsupported settings version %d", settings.Version)
+	}
+	return settings, nil
+}
+
+func saveLibraryPath(library string) error {
+	settings, err := loadSettings()
+	if err != nil {
+		return err
+	}
+	settings.LibraryPath = &library
+	return saveSettings(settings)
+}
+
+func saveSettings(settings settingsFile) error {
+	path, err := settingsPath()
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(settings, "", "  ")
+	if err != nil {
+		return err
+	}
+	if current, err := os.ReadFile(path); err == nil {
+		backupTemp := path + ".bak.tmp"
+		if err := os.WriteFile(backupTemp, current, 0o644); err != nil {
+			return err
+		}
+		if err := os.Rename(backupTemp, path+".bak"); err != nil {
+			return err
+		}
+	}
+	temporary := path + ".tmp"
+	if err := os.WriteFile(temporary, append(data, '\n'), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(temporary, path)
+}
+
+type scanResult struct {
+	Mods                []Mod
+	Folders             Folders
+	Files               map[int][]bundleFile
+	Entries             map[int]library.Entry
+	CharacterNote       string
+	Unchecked           int
+	ConflictGroups      []conflictGroup
+	ConflictUnavailable int
+}
+
+// conflictGroup is a set of mods whose enabled bundles share asset paths.
+// Relationship is "same_priority" when no load order between them is
+// defined yet, or "cross_priority" when priorities already decide it.
+type conflictGroup struct {
+	mods         []int
+	relationship string
+	paths        int
+}
+
+// stableHashID derives a non-zero ID from a stable key (folder path, bundle
+// name) so identity survives rescans; used probes forward on collision.
+// IDs double as list row keys, so they must stay within 0..2^31-1.
+func stableHashID(key string, used map[int]bool) int {
+	hash := fnv.New32a()
+	_, _ = hash.Write([]byte(key))
+	id := int(hash.Sum32()>>1) | 1
+	for used[id] {
+		id += 2
+		if id > 1<<31-1 {
+			id = 1
+		}
+	}
+	used[id] = true
+	return id
+}
+
+type scanRequest struct {
+	Path   string
+	Serial int
+}
+
+func newScan() *ui.EffectState[scanResult, scanRequest] {
+	return ui.NewEffectKeyed[scanResult, scanRequest](func(ctx context.Context, request scanRequest) (scanResult, error) {
+		settings, err := settingsPath()
+		if err != nil {
+			return scanResult{}, err
+		}
+		config := filepath.Dir(settings)
+		folder, err := workspace.OpenLibrary(request.Path, config)
+		if err != nil {
+			return scanResult{}, err
+		}
+		tags, tagErr := folder.Tags()
+		if err := errors.Join(tagErr, folder.Close()); err != nil {
+			return scanResult{}, err
+		}
+		snapshot, err := library.Scan(ctx, request.Path, filepath.Join(filepath.Dir(settings), "character-ids.json"))
+		if err != nil {
+			return scanResult{}, err
+		}
+		result := libraryViewModel(snapshot)
+		for index := range result.Mods {
+			item := &result.Mods[index]
+			entry := result.Entries[item.ID]
+			item.Name, item.Priority = workspace.NamePriority(entry.Name)
+			item.Tags = tags[workspace.EntryKey(entry.Folder, entry.Name)]
+		}
+		return result, nil
+	})
+}
+
+func libraryViewModel(snapshot library.Snapshot) scanResult {
+	note := snapshot.CharacterNote
+	if snapshot.InspectionNote != "" {
+		if note != "" {
+			note += " "
+		}
+		note += snapshot.InspectionNote
+	}
+	result := scanResult{Folders: Folders{next: customFolder + 1}, Files: map[int][]bundleFile{}, Entries: map[int]library.Entry{}, CharacterNote: note, ConflictUnavailable: snapshot.ConflictUnavailable}
+	folders := map[string]Folder{"": Root}
+	usedFolders := map[int]bool{int(Root): true}
+	usedMods := map[int]bool{}
+	var folderFor func(string) Folder
+	folderFor = func(directory string) Folder {
+		if id, ok := folders[directory]; ok {
+			return id
+		}
+		parent := filepath.Dir(directory)
+		if parent == "." {
+			parent = ""
+		}
+		id := Folder(int(customFolder) + 1 + int(stableHashRaw(directory)%1000000))
+		for usedFolders[int(id)] {
+			id++
+		}
+		usedFolders[int(id)] = true
+		result.Folders.nodes = append(result.Folders.nodes, folderNode{id, folderFor(parent), filepath.Base(directory)})
+		folders[directory] = id
+		return id
+	}
+	for _, folder := range snapshot.Folders {
+		folderFor(folder)
+	}
+	for _, each := range snapshot.Entries {
+		idKey := each.Folder + "\x00" + strings.ToLower(each.Name)
+		if each.Orphaned {
+			idKey = "orphaned-sidecar\x00" + idKey
+		} else if each.Ambiguous {
+			idKey += "\x00" + strings.ToLower(each.Pak)
+		}
+		item := Mod{ID: stableHashID(idKey, usedMods), Name: each.Name, Subtitle: "IoStore", Folder: folderFor(each.Folder), Category: each.Category,
+			Size: fmt.Sprintf("%.1f MB", float64(each.Bytes)/1e6), Enabled: each.Enabled, Classic: each.Classic,
+			Incomplete: each.Incomplete, InspectionIssue: each.Issue, Conflict: each.ConflictCount > 0,
+			Ambiguous: each.Ambiguous, Orphaned: each.Orphaned, Encrypted: each.Encrypted}
+		if each.Enabled && !each.PathsComplete {
+			result.Unchecked++
+		}
+		rows := []bundleFile{{each.Pak, each.Pak != ""}}
+		if each.Pak == "" {
+			rows[0].Name = each.Name + ".pak"
+		}
+		if each.Classic {
+			item.Subtitle = "PAK"
+		} else {
+			for _, sidecar := range [][2]string{{each.Utoc, ".utoc"}, {each.Ucas, ".ucas"}} {
+				name := sidecar[0]
+				if name == "" {
+					name = each.Name + sidecar[1]
+				}
+				rows = append(rows, bundleFile{name, sidecar[0] != ""})
+			}
+		}
+		for _, path := range each.Files {
+			name := filepath.Base(path)
+			if !slices.ContainsFunc(rows, func(row bundleFile) bool { return row.Name == name }) {
+				rows = append(rows, bundleFile{name, true})
+			}
+		}
+		if each.HeroName != "" {
+			item.Subtitle = each.HeroName
+			if each.SkinName != "" {
+				item.Subtitle += " · " + each.SkinName
+			}
+			item.Hero, item.Portrait = each.HeroID, each.SkinID
+		} else if each.Category != "" && each.Category != "Uncategorized" {
+			item.Subtitle += " · " + each.Category
+		}
+		result.Mods = append(result.Mods, item)
+		result.Files[item.ID] = rows
+		result.Entries[item.ID] = each
+	}
+	for _, group := range snapshot.ConflictGroups {
+		translated := conflictGroup{relationship: group.Relationship, paths: group.PathCount}
+		for _, participant := range group.Participants {
+			translated.mods = append(translated.mods, result.Mods[participant.Entry].ID)
+		}
+		result.ConflictGroups = append(result.ConflictGroups, translated)
+	}
+	return result
+}
+
+func stableHashRaw(key string) uint32 {
+	hash := fnv.New32a()
+	_, _ = hash.Write([]byte(key))
+	return hash.Sum32()
+}
+
+func (a *app) startup() {
+	settings, err := loadSettings()
+	if prefs := settings.Preferences; err == nil && prefs != nil {
+		if prefs.Appearance >= appearanceDark && prefs.Appearance <= appearanceSystem {
+			a.prefs.Appearance = prefs.Appearance
+		}
+		if prefs.Accent >= 0 && int(prefs.Accent) < len(accents) {
+			a.prefs.Accent = prefs.Accent
+		}
+		if prefs.Style >= styleMaterialAccentYou && prefs.Style <= styleNewYearsEve {
+			a.prefs.Style = prefs.Style
+		}
+		if prefs.StylePinned != nil {
+			a.prefs.StylePinned = *prefs.StylePinned
+		}
+		if prefs.SeasonalSurprises != nil {
+			a.prefs.SeasonalSurprises = *prefs.SeasonalSurprises
+		}
+		a.prefs.Compact, a.prefs.ReduceMotion, a.prefs.ConfirmationDelay = prefs.Compact, prefs.ReduceMotion, prefs.ConfirmationDelay
+		a.applyPreferences()
+	}
+	switch {
+	case err != nil:
+		a.beginLoad("")
+		a.location.Status = statusFailed
+		a.location.Failure = fmt.Sprintf("Could not load settings: %v", err)
+	case settings.LibraryPath != nil && *settings.LibraryPath != "":
+		a.scan(*settings.LibraryPath, false)
+	}
+}
+
+func (a *app) beginLoad(path string) {
+	a.location.Path = path
+	a.location.CharacterNote = ""
+	a.location.Unchecked = 0
+	a.mods, a.files, a.entries = nil, nil, nil
+	a.folders = Folders{next: customFolder + 1}
+	clear(a.expanded)
+	a.scope, a.order, a.query = Scope{}, orderLibrary, ""
+	a.clearFilters()
+	a.resetSelection()
+}
+
+func (a *app) scan(path string, save bool) {
+	if a.location.loading() || a.workTask != nil {
+		return
+	}
+	if save {
+		a.location.SaveError = ""
+		if err := saveLibraryPath(path); err != nil {
+			a.location.SaveError = fmt.Sprintf("Could not save the mod folder: %v", err)
+		}
+	}
+	a.startScan(path)
+}
+
+func (a *app) rescan() {
+	conflicts := a.scope.Kind == scopeConflicts
+	a.startScan(a.location.Path)
+	if conflicts {
+		a.scope = Scope{Kind: scopeConflicts}
+	}
+}
+
+func (a *app) startScan(path string) {
+	if a.location.loading() || a.workTask != nil {
+		return
+	}
+	// Refreshing the folder already on screen keeps its mods painted until
+	// the new snapshot arrives; clearing here made every rescan flicker to
+	// an empty library. Opening a different folder still starts blank.
+	if path != a.location.Path || !a.location.ready() {
+		a.beginLoad(path)
+	}
+	a.page = PageLibrary
+	a.location.Status = statusLoading
+	a.loadKey = scanRequest{Path: path, Serial: a.loadKey.Serial + 1}
+}
+
+// loading declares the scan while it runs and takes its result.
+func (a *app) loading(c ui.C) {
+	if !a.location.loading() {
+		return
+	}
+	ui.Effect(c, a.load, a.loadKey)
+	result, err, done := a.load.Take()
+	if !done {
+		return
+	}
+	if err != nil {
+		a.location.Status, a.location.Failure = statusFailed, err.Error()
+		return
+	}
+	a.mods, a.folders, a.files, a.entries = result.Mods, result.Folders, result.Files, result.Entries
+	a.conflictGroups, a.conflictUnavailable = result.ConflictGroups, result.ConflictUnavailable
+	a.location.Status = statusReady
+	a.location.CharacterNote = result.CharacterNote
+	a.location.Unchecked = result.Unchecked
+	a.touch()
+}
