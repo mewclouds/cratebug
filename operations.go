@@ -535,7 +535,7 @@ func (a *app) folderChoice(c ui.C, op *operation) {
 		for index, option := range options {
 			ids[index] = option.ID
 		}
-		choice(a, c, &op.Draft.Folder, ids, op.Folders.path, "Destination folder")
+		choice(a, c, &op.Draft.Folder, ids, op.Folders.displayPath, "Destination folder")
 	})
 }
 

@@ -693,6 +693,64 @@ func TestScanGroupsBundleFilesByFolder(t *testing.T) {
 	}
 }
 
+func TestFolderLabelHidesNexusDownloadMetadata(t *testing.T) {
+	cases := map[string]string{
+		"Eevee Jubilee - Main Faile 14984 1 2026-12-04T03-15Z CNMGVq5QB": "Eevee Jubilee - Main Faile",
+		"Project Galacta Mod 12806 1.7.0 2026-12-06T22-54Z alVwebL8R":    "Project Galacta Mod",
+		"ZzLunaStarPajama 9999999 P 15113 1 2026-12-05T01-53Z 8nhyujmll": "ZzLunaStarPajama 9999999 P",
+		"PawnCompanion 1377 1.34 9AOxMAVK5":                              "PawnCompanion",
+		"Eevee Jubilee - Main Faile 14984 1 2026-12-04T03-15Z":           "Eevee Jubilee - Main Faile",
+		"UI":                               "UI",
+		"Eevee Jubilee - Vampy Jammies":    "Eevee Jubilee - Vampy Jammies",
+		"My Mod 2 1.0":                     "My Mod 2 1.0",
+		"My Mod 2 1.0 123456789":           "My Mod 2 1.0 123456789",
+		"Eevee Jubilee - Main Faile 14984": "Eevee Jubilee - Main Faile 14984",
+		"Hud_9_P":                          "Hud_9_P",
+	}
+	for name, want := range cases {
+		if got := folderLabel(name); got != want {
+			t.Errorf("folderLabel(%q) = %q, want %q", name, got, want)
+		}
+	}
+}
+
+func TestNexusFolderLabelsAreDisplayOnly(t *testing.T) {
+	a, driver := open(t)
+	physical := "Eevee Jubilee - Main Faile 14984 1 2026-12-04T03-15Z CNMGVq5QB"
+	result := libraryViewModel(library.Snapshot{
+		Folders: []string{physical},
+		Entries: []library.Entry{{Name: "AS_Jubileevee_VampyJammies", Folder: physical, Pak: "AS_Jubileevee_VampyJammies.pak", Enabled: true, Classic: true}},
+	})
+	if len(result.Mods) != 1 {
+		t.Fatalf("got %d mods, want 1", len(result.Mods))
+	}
+	item := result.Mods[0]
+	if got := result.Folders.displayName(item.Folder); got != "Eevee Jubilee - Main Faile" {
+		t.Fatalf("displayName = %q", got)
+	}
+	if got := result.Folders.displayPath(item.Folder); got != "Eevee Jubilee - Main Faile" {
+		t.Fatalf("displayPath = %q", got)
+	}
+	if got := result.Folders.name(item.Folder); got != physical {
+		t.Fatalf("physical name = %q, want %q", got, physical)
+	}
+	if got, ok := result.Folders.relative(item.Folder); !ok || got != physical {
+		t.Fatalf("relative = %q, %v; want the real folder", got, ok)
+	}
+	a.mods, a.folders, a.files = result.Mods, result.Folders, result.Files
+	a.location.Status = statusReady
+	a.touch()
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	if !shows(driver, "Eevee Jubilee - Main Faile") {
+		t.Fatal("cleaned folder label was not drawn")
+	}
+	if shows(driver, "CNMGVq5QB") {
+		t.Fatal("Nexus download suffix was drawn")
+	}
+}
+
 func TestInspectedLibraryView(t *testing.T) {
 	a, driver := open(t)
 	result := libraryViewModel(library.Snapshot{Entries: []library.Entry{{Name: "Example", Pak: "Example.pak", Category: "Mesh", HeroID: "1054", HeroName: "Phoenix", SkinID: "1054301", SkinName: "Ice Phoenix", Enabled: true, Classic: true, Issue: "Inspection failed."}}})

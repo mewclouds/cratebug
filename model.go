@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -60,17 +61,53 @@ func (f *Folders) name(id Folder) string {
 }
 
 func (f *Folders) path(id Folder) string {
-	parts := []string{f.name(id)}
+	return f.pathWith(id, f.name)
+}
+
+// displayName strips Nexus download metadata for labels only. Operations must
+// keep using name so they address the real folder on disk.
+func (f *Folders) displayName(id Folder) string {
+	if node := f.node(id); node != nil {
+		return folderLabel(node.Name)
+	}
+	return id.label()
+}
+
+func (f *Folders) displayPath(id Folder) string {
+	return f.pathWith(id, f.displayName)
+}
+
+func (f *Folders) pathWith(id Folder, name func(Folder) string) string {
+	parts := []string{name(id)}
 	node := f.node(id)
 	for node != nil {
 		parent := f.node(node.Parent)
 		if parent == nil {
 			break
 		}
-		parts = append([]string{parent.Name}, parts...)
+		parts = append([]string{name(parent.ID)}, parts...)
 		node = parent
 	}
 	return strings.Join(parts, " / ")
+}
+
+// folderLabel removes the download metadata Nexus Mods appends to archive
+// names: "{name} {modID} {version} {timestamp} {slug}". The slug is optional
+// because Nexus plans to drop it, and it was absent before the timestamp was
+// added. The version cannot contain hyphens so it never matches the timestamp.
+var (
+	nexusDatedName = regexp.MustCompile(`^(.+)\s+\d+\s+[0-9A-Za-z._+]+\s+\d{4}-\d{2}-\d{2}T\d{2}-\d{2}(?:-\d{2})?Z(?:\s+[A-Za-z0-9]{9})?$`)
+	nexusSlugName  = regexp.MustCompile(`^(.+)\s+\d+\s+[0-9A-Za-z._+]+\s+([A-Za-z0-9]{9})$`)
+)
+
+func folderLabel(name string) string {
+	if match := nexusDatedName.FindStringSubmatch(name); match != nil {
+		return strings.TrimSpace(match[1])
+	}
+	if match := nexusSlugName.FindStringSubmatch(name); match != nil && strings.ContainsAny(match[2], "0123456789") && strings.ContainsAny(match[2], "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ") {
+		return strings.TrimSpace(match[1])
+	}
+	return name
 }
 
 func (f *Folders) contains(ancestor, item Folder) bool {

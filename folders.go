@@ -64,7 +64,7 @@ func (a *app) folderRow(c ui.C, folder Folder, depth int) {
 	p := &a.p
 	const indent = 14
 	shown := min(depth, 6)
-	name := a.folders.name(folder)
+	name := a.folders.displayName(folder)
 	active := a.page == PageLibrary && a.scope == Scope{Kind: scopeFolder, Folder: folder}
 	expandable := folder != Root && a.folders.hasChildren(folder)
 	expanded := a.expanded[folder]
@@ -93,7 +93,7 @@ func (a *app) folderRow(c ui.C, folder Folder, depth int) {
 			a.folderIDs[id] = folder
 			a.navFill(c, row, id, name, icons.Folder, a.folderCounts[folder], active, 1, accessory).Height(a.controlHeight())
 			if depth > 0 {
-				row.Tooltip(a.folders.path(folder))
+				row.Tooltip(a.folders.displayPath(folder))
 			}
 			if !a.canEdit() {
 				if row.Clicked() {
@@ -175,7 +175,7 @@ func (a *app) dragGhost(c ui.C) {
 	case a.folderDrag.Dragging():
 		at = a.folderDrag.At()
 		if folder, ok := a.folderIDs[a.folderDrag.Source()]; ok {
-			label = a.folders.name(folder)
+			label = a.folders.displayName(folder)
 		}
 	}
 	if label == "" {
@@ -248,14 +248,14 @@ func (a *app) folderDialog(c ui.C) {
 	ui.Modal(c, &editor.open, editor.Action.title(), ui.ModalSpec{Width: 440}, func() {
 		ui.Column(c).Gap(16).Children(func() {
 			if editor.Action == folderMove {
-				ui.Text(c, a.folders.path(editor.Folder))
+				ui.Text(c, a.folders.displayPath(editor.Folder))
 				var ids []Folder
 				for _, option := range a.folders.options() {
 					if !a.folders.contains(editor.Folder, option.ID) {
 						ids = append(ids, option.ID)
 					}
 				}
-				choice(a, c, &editor.Destination, ids, a.folders.path, "Destination folder")
+				choice(a, c, &editor.Destination, ids, a.folders.displayPath, "Destination folder")
 			} else {
 				if a.input(c, &editor.Name, "Folder name").Placeholder("Folder name").AutoFocus().Submitted() {
 					c.After(func() { a.submitFolder(editor) })

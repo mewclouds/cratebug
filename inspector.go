@@ -93,7 +93,7 @@ func (a *app) inspectorBody(c ui.C, item *Mod) {
 			}
 			a.factText(c, "Format", item.bundleType())
 			a.factText(c, "Category", item.Category)
-			a.factText(c, "Folder", a.folders.path(item.Folder))
+			a.factText(c, "Folder", a.folders.displayPath(item.Folder))
 			a.factText(c, "Size", item.Size)
 			if item.Conflict {
 				a.factText(c, "Shared file", a.entries[item.ID].SharedAsset)
@@ -198,7 +198,7 @@ func (a *app) filesDialog(c ui.C) {
 	ui.Modal(c, &a.filesOpen, "Mod files", ui.ModalSpec{Width: 460}, func() {
 		p := &a.p
 		ui.Column(c).Gap(8).Children(func() {
-			ui.Text(c, a.folders.path(item.Folder)).Color(p.MutedForeground)
+			ui.Text(c, a.folders.displayPath(item.Folder)).Color(p.MutedForeground)
 			for _, file := range a.fileRows(item) {
 				mark, color := "✓", p.MutedForeground
 				if !file.Present {

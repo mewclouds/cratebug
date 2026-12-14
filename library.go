@@ -623,7 +623,7 @@ func (a *app) row(row ui.ListRow, item *Mod, conflicts, showCategory, showSize b
 		subtitle += "  ·  Encrypted"
 	}
 	if a.duplicates[id] || item.Folder != Root {
-		subtitle += "  ·  " + a.folders.path(item.Folder)
+		subtitle += "  ·  " + a.folders.displayPath(item.Folder)
 	}
 
 	element := row.Element.Height(height).PadX(rowPadding).Gap(rowGap).Items(ui.Center).Radius(p.ControlRadius)
