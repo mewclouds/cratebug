@@ -13,6 +13,8 @@ const (
 	compactControlHeight = 30
 	iconButtonSize       = 30
 	iconSize             = 16
+	portraitBadgeSize    = 18
+	portraitBadgeIcon    = 11
 	chevronSize          = 14
 	bodySize             = 14
 	secondarySize        = 13

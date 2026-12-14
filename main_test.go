@@ -777,6 +777,35 @@ func TestInspectedLibraryView(t *testing.T) {
 	}
 }
 
+func TestEncryptionIsAnnouncedWithoutCrowdingTheSubtitle(t *testing.T) {
+	a, driver := open(t)
+	a.mods = []Mod{
+		{ID: 1, Name: "Locked bundle", Subtitle: "Phoenix", Enabled: true, Encrypted: true},
+		{ID: 2, Name: "Ordinary bundle", Subtitle: "Storm", Enabled: true},
+	}
+	a.location.Status = statusReady
+	a.touch()
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	if shows(driver, "Encrypted") {
+		t.Fatal("encryption still appears in the row text")
+	}
+	hints := map[string]string{}
+	for _, node := range driver.Accessibility() {
+		if node.Role == gfx.RoleOption {
+			hints[node.Label] = node.Hint
+		}
+	}
+	if hints["Locked bundle"] != "Encrypted mod" || hints["Ordinary bundle"] != "" {
+		t.Fatalf("unexpected row hints: %v", hints)
+	}
+	click(t, driver, "Locked bundle")
+	if !shows(driver, "Encrypted") {
+		t.Fatal("mod details did not show the encryption status")
+	}
+}
+
 func TestCharacterTableFetchesAtStartup(t *testing.T) {
 	called := make(chan struct{}, 4)
 	fetchCharacterData = func(context.Context, string) (modtype.CharacterTable, error) {

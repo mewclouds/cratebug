@@ -100,6 +100,21 @@ func (a *app) portrait(c ui.C, item *Mod, size float32) ui.Box {
 	})
 }
 
+func (a *app) rowPortrait(c ui.C, item *Mod, size float32) {
+	if !item.Encrypted {
+		a.portrait(c, item, size)
+		return
+	}
+	p := &a.p
+	ui.Stack(c).Size(size, size).Shrink(0).Children(func() {
+		a.portrait(c, item, size)
+		ui.Row(c).Absolute().Right(0).Bottom(0).Size(portraitBadgeSize, portraitBadgeSize).
+			Center().Radius(portraitBadgeSize/2).Background(p.SurfaceActive).Border(1, p.Background).Children(func() {
+			ui.Icon(c, icons.Lock).Size(portraitBadgeIcon, portraitBadgeIcon).Color(p.Foreground)
+		})
+	})
+}
+
 func (a *app) hasExtraStateFilter() bool {
 	return a.stateFilter == stateNeedsAttention || (a.scope.Kind == scopeConflicts && a.stateFilter != stateAll)
 }
@@ -619,14 +634,14 @@ func (a *app) row(row ui.ListRow, item *Mod, conflicts, showCategory, showSize b
 	active, selecting := checked || inspected, len(a.selected) > 0
 	height, portrait := rowMetrics(a.prefs.Compact)
 	subtitle := item.Subtitle
-	if item.Encrypted {
-		subtitle += "  ·  Encrypted"
-	}
 	if a.duplicates[id] || item.Folder != Root {
 		subtitle += "  ·  " + a.folders.displayPath(item.Folder)
 	}
 
 	element := row.Element.Height(height).PadX(rowPadding).Gap(rowGap).Items(ui.Center).Radius(p.ControlRadius)
+	if item.Encrypted {
+		element.Tooltip("Encrypted mod")
+	}
 	switch {
 	case checked:
 		element.Background(p.ListActive)
@@ -649,7 +664,7 @@ func (a *app) row(row ui.ListRow, item *Mod, conflicts, showCategory, showSize b
 				a.toggleSelection(id)
 			}
 		})
-		a.portrait(c, item, portrait)
+		a.rowPortrait(c, item, portrait)
 		ui.Column(c).Grow(1).Shrink(1).MarginLeft(4).Gap(1).Children(func() {
 			ui.Row(c).Items(ui.Center).Gap(4).Children(func() {
 				title := ui.Text(c, name).Shrink(1).FontSize(bodySize).Weight(gfx.WeightMedium).Ellipsis().EllipsisTooltip(true)
