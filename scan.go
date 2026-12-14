@@ -205,6 +205,7 @@ type scanResult struct {
 	Folders             Folders
 	Files               map[int][]bundleFile
 	Entries             map[int]library.Entry
+	Fingerprint         string
 	CharacterNote       string
 	Unchecked           int
 	ConflictGroups      []conflictGroup
@@ -262,6 +263,7 @@ func newScan() *ui.EffectState[scanResult, scanRequest] {
 			return scanResult{}, err
 		}
 		result := libraryViewModel(snapshot)
+		result.Fingerprint = snapshotFingerprint(snapshot)
 		for index := range result.Mods {
 			item := &result.Mods[index]
 			entry := result.Entries[item.ID]
@@ -443,6 +445,7 @@ func (a *app) scan(path string, save bool) {
 			a.location.SaveError = fmt.Sprintf("Could not save the mod folder: %v", err)
 		}
 	}
+	a.page = PageLibrary
 	a.startScan(path)
 }
 
@@ -464,7 +467,6 @@ func (a *app) startScan(path string) {
 	if path != a.location.Path || !a.location.ready() {
 		a.beginLoad(path)
 	}
-	a.page = PageLibrary
 	a.location.Status = statusLoading
 	a.loadKey = scanRequest{Path: path, Serial: a.loadKey.Serial + 1}
 }
@@ -484,6 +486,7 @@ func (a *app) loading(c ui.C) {
 		return
 	}
 	a.mods, a.folders, a.files, a.entries = result.Mods, result.Folders, result.Files, result.Entries
+	a.watchBaseline = result.Fingerprint
 	a.conflictGroups, a.conflictUnavailable = result.ConflictGroups, result.ConflictUnavailable
 	a.location.Status = statusReady
 	a.location.CharacterNote = result.CharacterNote

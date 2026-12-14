@@ -96,11 +96,10 @@ type app struct {
 
 	mods                []Mod
 	conflictGroups      []conflictGroup
-	watch               *ui.EffectState[string, watchKey]
+	watch               *ui.EffectState[bool, watchKey]
 	watchGeneration     int
+	watchBaseline       string
 	scanFrameSerial     int
-	baselineCache       string
-	baselineVersion     int
 	conflictUnavailable int
 	folders             Folders
 	folderCounts        map[Folder]int
@@ -397,8 +396,8 @@ func (a *app) view(c ui.C) {
 	a.workspaceWork(c)
 	a.updating(c)
 	if a.location.ready() && a.workTask == nil && a.op == nil && a.folderEdit == nil && a.location.Path != "" {
-		ui.Effect(c, a.watch, watchKey{Path: a.location.Path, Generation: a.watchGeneration, Baseline: a.libraryBaseline()})
-		if changed, err, done := a.watch.Take(); done && err == nil && changed != "" {
+		ui.Effect(c, a.watch, watchKey{Path: a.location.Path, Generation: a.watchGeneration, Baseline: a.watchBaseline})
+		if changed, err, done := a.watch.Take(); done && err == nil && changed {
 			a.watchGeneration++
 			a.rescan()
 		}

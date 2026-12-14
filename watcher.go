@@ -6,7 +6,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 
@@ -23,66 +22,10 @@ type watchKey struct {
 	Baseline string
 }
 
-// libraryBaseline fingerprints the displayed snapshot (entries plus folder
-// paths) in exactly the format libraryFingerprint produces from Discover.
-func (a *app) libraryBaseline() string {
-	if a.baselineVersion == a.version && a.baselineCache != "" {
-		return a.baselineCache
-	}
-	defer func() {
-		a.baselineCache = a.libraryBaselineUncached()
-		a.baselineVersion = a.version
-	}()
-	return a.baselineCache
-}
-
-func (a *app) libraryBaselineUncached() string {
+// Scan and Discover both retain discovery order and native folder paths.
+func snapshotFingerprint(snapshot library.Snapshot) string {
 	var fingerprint strings.Builder
-	folders := make([]string, 0, len(a.folders.nodes))
-	for _, node := range a.folders.nodes {
-		var parts []string
-		for current := node; current.ID != Root; {
-			parts = append([]string{current.Name}, parts...)
-			parent := a.folders.node(current.Parent)
-			if parent == nil {
-				break
-			}
-			current = *parent
-		}
-		folders = append(folders, strings.Join(parts, "/"))
-	}
-	sort.Strings(folders)
-	for _, folder := range folders {
-		fmt.Fprintf(&fingerprint, "dir:%s;", folder)
-	}
-	entries := make([]library.Entry, 0, len(a.entries))
-	for _, entry := range a.entries {
-		entries = append(entries, entry)
-	}
-	sort.Slice(entries, func(i, j int) bool {
-		if entries[i].Folder != entries[j].Folder {
-			return entries[i].Folder < entries[j].Folder
-		}
-		if entries[i].Name != entries[j].Name {
-			return entries[i].Name < entries[j].Name
-		}
-		return entries[i].Pak < entries[j].Pak
-	})
-	for _, entry := range entries {
-		fmt.Fprintf(&fingerprint, "%s\x00%s\x00%s;", entry.Folder, entry.Name, entry.Revision)
-	}
-	return fingerprint.String()
-}
-
-func libraryFingerprint(ctx context.Context, root string) string {
-	snapshot, err := library.Discover(ctx, root)
-	if err != nil {
-		return ""
-	}
-	folders := append([]string{}, snapshot.Folders...)
-	sort.Strings(folders)
-	var fingerprint strings.Builder
-	for _, folder := range folders {
+	for _, folder := range snapshot.Folders {
 		fmt.Fprintf(&fingerprint, "dir:%s;", folder)
 	}
 	for _, entry := range snapshot.Entries {
@@ -93,28 +36,21 @@ func libraryFingerprint(ctx context.Context, root string) string {
 
 // runWatch waits for filesystem events under the library root (inotify on
 // Linux, ReadDirectoryChangesW on Windows, kqueue on macOS via fsnotify),
-// debounces bursts, then reports the new fingerprint by completing. A slow
+// debounces bursts, then completes when it detects a change. A slow
 // safety poll covers changes made while the watcher was suspended (own
 // operations and scans), when no events are being collected.
-func runWatch(ctx context.Context, key watchKey) (string, error) {
-	baseline := key.Baseline
-	changed := func() (string, bool) {
-		fingerprint := libraryFingerprint(ctx, key.Path)
-		if fingerprint == baseline {
-			return "", false
-		}
-		if fingerprint == "" {
-			return "\x00invalid", true
-		}
-		return fingerprint, true
+func runWatch(ctx context.Context, key watchKey) (bool, error) {
+	changed := func() bool {
+		snapshot, err := library.Discover(ctx, key.Path)
+		return err != nil || snapshotFingerprint(snapshot) != key.Baseline
 	}
 	watcher, err := fsnotify.NewWatcher()
 	if err != nil {
-		return pollWatch(ctx, key.Path, changed)
+		return pollWatch(ctx, changed)
 	}
 	defer watcher.Close()
 	if err := addWatchDirs(watcher, key.Path); err != nil {
-		return pollWatch(ctx, key.Path, changed)
+		return pollWatch(ctx, changed)
 	}
 	safety := time.NewTicker(10 * time.Second)
 	defer safety.Stop()
@@ -123,14 +59,14 @@ func runWatch(ctx context.Context, key watchKey) (string, error) {
 	for {
 		select {
 		case <-ctx.Done():
-			return "", ctx.Err()
+			return false, ctx.Err()
 		case <-safety.C:
-			if fingerprint, ok := changed(); ok {
-				return fingerprint, nil
+			if changed() {
+				return true, nil
 			}
 		case event, ok := <-watcher.Events:
 			if !ok {
-				return pollWatch(ctx, key.Path, changed)
+				return pollWatch(ctx, changed)
 			}
 			if event.Op&fsnotify.Chmod != 0 && event.Op&^(fsnotify.Chmod) == 0 {
 				continue
@@ -148,23 +84,23 @@ func runWatch(ctx context.Context, key watchKey) (string, error) {
 			debounceC = debounce.C
 		case <-debounceC:
 			debounceC = nil
-			if fingerprint, ok := changed(); ok {
-				return fingerprint, nil
+			if changed() {
+				return true, nil
 			}
 		}
 	}
 }
 
-func pollWatch(ctx context.Context, root string, changed func() (string, bool)) (string, error) {
+func pollWatch(ctx context.Context, changed func() bool) (bool, error) {
 	ticker := time.NewTicker(1500 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
-			return "", ctx.Err()
+			return false, ctx.Err()
 		case <-ticker.C:
-			if fingerprint, ok := changed(); ok {
-				return fingerprint, nil
+			if changed() {
+				return true, nil
 			}
 		}
 	}

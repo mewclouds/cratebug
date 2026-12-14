@@ -927,24 +927,56 @@ func TestRescanKeepsModsUntilTheNewSnapshotArrives(t *testing.T) {
 	}
 }
 
-func TestWatcherRescansOnExternalChange(t *testing.T) {
+func TestRescanFromLibrarySettingsKeepsSettingsOpen(t *testing.T) {
+	a, driver := open(t)
+	a.scan(t.TempDir(), false)
+	awaitWorkspace(t, driver, a.location.ready)
+	a.settingsTab = settingsLibrary
+	click(t, driver, "Settings")
+	serial := a.loadKey.Serial
+	click(t, driver, "Rescan")
+	awaitWorkspace(t, driver, func() bool { return a.loadKey.Serial > serial && a.location.ready() })
+	if !shows(driver, "Mod folder") {
+		t.Fatal("manual rescan left Library settings")
+	}
+}
+
+func TestWatcherRescansWithoutLeavingSettings(t *testing.T) {
 	a, driver := open(t)
 	libraryDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(libraryDir, "One_9999999_P.pak"), []byte("x"), 0o644); err != nil {
+	nested := filepath.Join(libraryDir, "Folder", "Nested")
+	if err := os.MkdirAll(nested, 0o755); err != nil {
 		t.Fatal(err)
+	}
+	for _, name := range []string{"alpha_P.pak", "Zebra_P.pak"} {
+		if err := os.WriteFile(filepath.Join(nested, name), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	a.scan(libraryDir, false)
 	if err := driver.Paint(); err != nil {
 		t.Fatal(err)
 	}
 	awaitWorkspace(t, driver, func() bool { return a.location.ready() })
-	if len(a.mods) != 1 {
+	if len(a.mods) != 2 {
 		t.Fatalf("initial scan: %d mods", len(a.mods))
 	}
+	snapshot, err := library.Discover(t.Context(), libraryDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.watchBaseline != snapshotFingerprint(snapshot) {
+		t.Fatal("watcher would rescan an unchanged library")
+	}
+	a.settingsTab = settingsSafety
+	click(t, driver, "Settings")
 	if err := os.WriteFile(filepath.Join(libraryDir, "Two_9999999_P.pak"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	awaitWorkspace(t, driver, func() bool { return len(a.mods) == 2 })
+	awaitWorkspace(t, driver, func() bool { return len(a.mods) == 3 })
+	if !shows(driver, "Confirm deletions") {
+		t.Fatal("automatic rescan left Safety settings")
+	}
 }
 
 func TestGameRunningBlocksWorkspaceOperation(t *testing.T) {
