@@ -127,26 +127,27 @@ type app struct {
 	focus          string
 	systemMotion   bool
 
-	settingsTab int
-	op          *operation
-	folderEdit  *folderEditor
-	filesFor    int
-	filesOpen   bool
-	modDrag     ui.DragState
-	folderDrag  ui.DragState
-	folderIDs   map[gfx.ID]Folder
-	menu        menus
-	files       map[int][]bundleFile
-	entries     map[int]library.Entry
-	work        *ui.EffectState[[]workspace.Bundle, *workspaceTask]
-	workTask    *workspaceTask
-	drop        ui.FileDropState
-	toaster     ui.Toaster
-	portraits   map[string]gfx.Bitmap
-	load        *ui.EffectState[scanResult, scanRequest]
-	loadKey     scanRequest
-	update      updater
-	width       float32
+	settingsTab   int
+	op            *operation
+	folderEdit    *folderEditor
+	filesFor      int
+	filesOpen     bool
+	modDrag       ui.DragState
+	folderDrag    ui.DragState
+	folderIDs     map[gfx.ID]Folder
+	menu          menus
+	files         map[int][]bundleFile
+	entries       map[int]library.Entry
+	work          *ui.EffectState[[]workspace.Bundle, *workspaceTask]
+	workTask      *workspaceTask
+	drop          ui.FileDropState
+	toaster       ui.Toaster
+	portraits     map[string]gfx.Bitmap
+	load          *ui.EffectState[scanResult, scanRequest]
+	loadKey       scanRequest
+	characterData *ui.EffectState[struct{}, struct{}]
+	update        updater
+	width         float32
 }
 
 func newApp() *app {
@@ -164,6 +165,7 @@ func newApp() *app {
 	a.list.Key = func(i int) int { return a.mods[a.visible[i]].ID }
 	a.list.Label = func(i int) string { return a.mods[a.visible[i]].Name }
 	a.load = newScan()
+	a.characterData = newCharacterFetch()
 	a.watch = ui.NewEffectKeyed(runWatch)
 	a.work = ui.NewEffectKeyed(runWorkspaceTask)
 	a.update.effect = newUpdate(&a.update.received)
@@ -391,6 +393,7 @@ func (a *app) view(c ui.C) {
 	}
 	a.width = c.Bounds().Width
 	a.loading(c)
+	a.fetchCharacters(c)
 	a.workspaceWork(c)
 	a.updating(c)
 	if a.location.ready() && a.workTask == nil && a.op == nil && a.folderEdit == nil && a.location.Path != "" {

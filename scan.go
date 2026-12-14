@@ -19,6 +19,7 @@ import (
 	"strings"
 
 	"cratebug-viva/internal/library"
+	"cratebug-viva/internal/modtype"
 	"cratebug-viva/internal/workspace"
 
 	"golang.org/x/image/webp"
@@ -269,6 +270,27 @@ func newScan() *ui.EffectState[scanResult, scanRequest] {
 		}
 		return result, nil
 	})
+}
+
+// fetchCharacterData is replaceable so tests never reach the network.
+var fetchCharacterData = modtype.LoadCharacterTable
+
+func newCharacterFetch() *ui.EffectState[struct{}, struct{}] {
+	return ui.NewEffect[struct{}, struct{}](func(ctx context.Context) (struct{}, error) {
+		settings, err := settingsPath()
+		if err != nil {
+			return struct{}{}, err
+		}
+		_, err = fetchCharacterData(ctx, filepath.Join(filepath.Dir(settings), "character-ids.json"))
+		return struct{}{}, err
+	})
+}
+
+func (a *app) fetchCharacters(c ui.C) {
+	ui.Effect(c, a.characterData, struct{}{})
+	if _, err, done := a.characterData.Take(); done && err != nil {
+		log.Printf("character data refresh: %v", err)
+	}
 }
 
 func libraryViewModel(snapshot library.Snapshot) scanResult {

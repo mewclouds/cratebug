@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"cratebug-viva/internal/library"
+	"cratebug-viva/internal/modtype"
 	"cratebug-viva/internal/workspace"
 
 	vapp "github.com/vivaui/viva/app"
@@ -39,6 +40,7 @@ func resetUpdateStubs() {
 	downloadUpdate = func(context.Context, string, *atomic.Int64) (string, error) { return "", nil }
 	applyUpdate = func(string) error { return nil }
 	exitApp = func(int) {}
+	fetchCharacterData = func(context.Context, string) (modtype.CharacterTable, error) { return modtype.CharacterTable{}, nil }
 }
 
 func TestBlockedPlanCannotStart(t *testing.T) {
@@ -714,6 +716,27 @@ func TestInspectedLibraryView(t *testing.T) {
 	click(t, driver, "Review warnings for Example. Inspection failed.")
 	if !shows(driver, "Inspection failed.") {
 		t.Fatal("inspection issue was not shown")
+	}
+}
+
+func TestCharacterTableFetchesAtStartup(t *testing.T) {
+	called := make(chan struct{}, 4)
+	fetchCharacterData = func(context.Context, string) (modtype.CharacterTable, error) {
+		select {
+		case called <- struct{}{}:
+		default:
+		}
+		return modtype.CharacterTable{}, nil
+	}
+	defer resetUpdateStubs()
+	_, driver := open(t)
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-called:
+	case <-time.After(2 * time.Second):
+		t.Fatal("character table was not fetched at startup")
 	}
 }
 
