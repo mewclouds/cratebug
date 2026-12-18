@@ -14,11 +14,12 @@ import (
 const (
 	settingsAppearance = iota
 	settingsLibrary
+	settingsNexus
 	settingsSafety
 	settingsAbout
 )
 
-var settingsTabs = []string{"Appearance", "Library", "Safety", "About"}
+var settingsTabs = []string{"Appearance", "Library", "Nexus", "Safety", "About"}
 
 func (a *app) settingsCard(c ui.C) ui.Box {
 	return a.card(c).PadX(18).PadY(6)
@@ -60,6 +61,8 @@ func (a *app) settingsView(c ui.C) {
 			switch a.settingsTab {
 			case settingsLibrary:
 				a.librarySettings(c)
+			case settingsNexus:
+				a.nexusSettings(c)
 			case settingsSafety:
 				a.safetySettings(c)
 			case settingsAbout:

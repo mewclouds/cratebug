@@ -100,6 +100,9 @@ Section "${APP_NAME}" SecMain
 SectionEnd
 
 Section "Uninstall"
+  ; Restore any nxm:// handler Cratebug displaced and remove its Nexus key.
+  IfFileExists "$INSTDIR\${APP_EXE}" 0 +2
+    ExecWait '"$INSTDIR\${APP_EXE}" --uninstall-cleanup'
   Delete "$INSTDIR\${APP_EXE}"
   Delete "$INSTDIR\${APP_ICON}"
   Delete "$INSTDIR\Pakvals.exe"

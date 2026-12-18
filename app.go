@@ -4,12 +4,18 @@ import (
 	_ "embed"
 	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"runtime"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"cratebug-viva/icons"
 	"cratebug-viva/internal/library"
+	"cratebug-viva/internal/nexus"
+	"cratebug-viva/internal/secret"
+	"cratebug-viva/internal/urlscheme"
 	"cratebug-viva/internal/workspace"
 
 	vapp "github.com/vivaui/viva/app"
@@ -147,6 +153,33 @@ type app struct {
 	characterData *ui.EffectState[struct{}, struct{}]
 	update        updater
 	width         float32
+
+	invalidator vapp.Invalidator
+	window      atomic.Pointer[vapp.Window]
+
+	nexusMu            sync.Mutex
+	nexusPending       *nexus.DownloadRequest
+	nexusSecrets       map[string]nexus.DownloadSecrets
+	nexusClient        *nexus.Client
+	nexusBaseURL       string
+	nexusHTTPClient    *http.Client
+	nexusSecret        secret.Store
+	nexusProtocol      *urlscheme.Registrar
+	nexusAllowAuto     bool
+	nexusDisplaced     urlscheme.Snapshot
+	nexusOptOut        bool
+	nexusProto         nexusProtocolState
+	nexusDlg           *nexusDialogState
+	nexusTask          *nexusTask
+	nexusEffect        *ui.EffectState[nexusResult, *nexusTask]
+	nexusAccountTask   *nexusAccountTask
+	nexusAccountEffect *ui.EffectState[nexusAccountState, *nexusAccountTask]
+	nexusAccount       nexusAccountState
+	nexusAccountLoaded bool
+	nexusAccountError  string
+	nexusKeyDraft      string
+	nexusTakeover      bool
+	nexusSerial        int
 }
 
 func newApp() *app {
@@ -169,8 +202,15 @@ func newApp() *app {
 	a.work = ui.NewEffectKeyed(runWorkspaceTask)
 	a.update.effect = newUpdate(&a.update.received)
 	a.update.key = updateRequest{Kind: updateChecking, Serial: 1}
+	a.nexusSecret = newNexusSecretStore()
+	a.nexusProtocol = newProtocolRegistrar()
+	a.nexusSecrets = map[string]nexus.DownloadSecrets{}
+	a.nexusEffect = ui.NewEffectKeyed(a.runNexusTask)
+	a.nexusAccountEffect = ui.NewEffectKeyed(a.runNexusAccountTask)
+	a.nexusAllowAuto = nexusAutoRegisterAllowed()
 	a.applyPreferences()
 	a.startup()
+	a.startupNexus()
 	return a
 }
 
@@ -395,6 +435,8 @@ func (a *app) view(c ui.C) {
 	a.fetchCharacters(c)
 	a.workspaceWork(c)
 	a.updating(c)
+	a.nexusWork(c)
+	a.nexusAccountWork(c)
 	if a.location.ready() && a.workTask == nil && a.op == nil && a.folderEdit == nil && a.location.Path != "" {
 		ui.Effect(c, a.watch, watchKey{Path: a.location.Path, Generation: a.watchGeneration, Baseline: a.watchBaseline})
 		if changed, err, done := a.watch.Take(); done && err == nil && changed {
@@ -441,6 +483,7 @@ func (a *app) view(c ui.C) {
 	a.dragGhost(c)
 	a.inspectorDrawer(c)
 	a.operationDialog(c)
+	a.nexusDialog(c)
 	a.folderDialog(c)
 	a.filesDialog(c)
 	ui.Toasts(c, &a.toaster)
@@ -584,7 +627,7 @@ var iconPNG []byte
 //go:embed assets/cratebug-icon-christmas.png
 var christmasIconPNG []byte
 
-func config() vapp.Config {
+func config(a *app) vapp.Config {
 	mode := vapp.WindowTitled
 	if runtime.GOOS == "darwin" {
 		mode = vapp.WindowCustomTitlebar
@@ -597,7 +640,11 @@ func config() vapp.Config {
 	if err != nil {
 		log.Printf("window icon: %v", err)
 	}
-	return vapp.Config{Title: "Cratebug", Icon: icon, Width: 1280, Height: 840, MinWidth: 920, MinHeight: 620, WindowMode: mode}
+	cfg := vapp.Config{Title: "Cratebug", Icon: icon, Width: 1280, Height: 840, MinWidth: 920, MinHeight: 620, WindowMode: mode}
+	if a != nil {
+		cfg.Invalidator = &a.invalidator
+	}
+	return cfg
 }
 
 // The window's event loop must own the process main thread.
@@ -608,7 +655,37 @@ func (a *app) pageConfig() ui.PageConfig {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == uninstallCleanupFlag {
+		if err := runUninstallCleanup(); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	staging, relaunch := relaunched()
+
+	var primaryApp atomic.Pointer[app]
+	var earlyLaunch atomic.Value
+	onLaunch := func(args []string) {
+		raw := nexus.FirstDownloadURL(args)
+		if raw == "" {
+			return
+		}
+		if running := primaryApp.Load(); running != nil {
+			running.receiveNexusURL(raw)
+		} else {
+			earlyLaunch.Store(raw)
+		}
+	}
+	claim, forwarded, err := claimInstance(relaunch, onLaunch)
+	if forwarded {
+		return
+	}
+	if err != nil {
+		// No handoff channel; the file lock below still keeps one copy.
+		log.Printf("single-instance handoff unavailable: %v", err)
+	} else if claim != nil {
+		defer claim.Close()
+	}
 	if err := acquireLock(relaunch); err != nil {
 		log.Fatal(err)
 	}
@@ -616,7 +693,29 @@ func main() {
 	if relaunch {
 		os.RemoveAll(staging)
 	}
-	if err := ui.Run(config(), newApp().pageConfig()); err != nil {
+
+	a := newApp()
+	primaryApp.Store(a)
+	if raw, ok := earlyLaunch.Load().(string); ok && raw != "" {
+		a.receiveNexusURL(raw)
+	}
+	if raw := nexus.FirstDownloadURL(os.Args[1:]); raw != "" {
+		a.receiveNexusURL(raw)
+	}
+	if err := runMainWindow(a); err != nil {
 		log.Fatal(err)
 	}
+}
+
+// runMainWindow opens the one window and keeps its handle, so a later
+// nxm:// launch can bring the running copy to the front.
+func runMainWindow(a *app) error {
+	return vapp.RunApplication(func(application *vapp.Application) error {
+		application.OnOpenURL(a.receiveNexusURL)
+		window, err := ui.OpenWindow(application, config(a), a.pageConfig())
+		if err == nil {
+			a.window.Store(window)
+		}
+		return err
+	})
 }

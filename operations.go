@@ -174,6 +174,17 @@ type operation struct {
 	lastFilter         string
 	Page               int
 	open               bool
+
+	// nexusCleanup removes the temp file a Nexus download staged for this
+	// install. Called once the install attempt ends, however it ends.
+	nexusCleanup func()
+}
+
+func (o *operation) cleanupNexus() {
+	if o.nexusCleanup != nil {
+		o.nexusCleanup()
+		o.nexusCleanup = nil
+	}
 }
 
 func validName(name, original string) bool {
@@ -507,6 +518,7 @@ func (a *app) operationDialog(c ui.C) {
 			op.open = true
 			return
 		}
+		op.cleanupNexus()
 		a.op = nil
 	}
 }

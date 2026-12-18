@@ -46,7 +46,7 @@ func reopenE2E(t *testing.T) *e2e {
 	t.Helper()
 	a := newApp()
 	a.settingsTab = settingsLibrary
-	session, err := headless.Open(ui.Configure(ui.NewPage(a.pageConfig()), config()), nil, headless.Options{})
+	session, err := headless.Open(ui.Configure(ui.NewPage(a.pageConfig()), config(a)), nil, headless.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}

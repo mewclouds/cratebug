@@ -14,6 +14,10 @@ Close Marvel Rivals before changing mods. Click **Install mods…** and choose a
 
 Review the list and click **Install**. Cratebug copies the files into your library and leaves the originals alone. It skips incomplete mods and names already in use in the destination folder.
 
+## Install from Nexus Mods
+
+Paste your personal Nexus Mods API key in Settings under Nexus, and turn on **Open Nexus downloads in Cratebug**. The key is stored only on this machine. Then click **Mod Manager Download** on a Nexus Mods page: Cratebug opens the download dialog, and confirming runs the same install review as a local file. Premium accounts download through the API; free accounts use the signed link your browser hands to Cratebug.
+
 Right-click a mod to edit, disable or delete it. Select several mods to change them together.
 
 ## Conflicts

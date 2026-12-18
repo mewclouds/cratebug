@@ -20,6 +20,7 @@ import (
 
 	"cratebug-viva/internal/library"
 	"cratebug-viva/internal/modtype"
+	"cratebug-viva/internal/urlscheme"
 	"cratebug-viva/internal/workspace"
 
 	"golang.org/x/image/webp"
@@ -76,6 +77,18 @@ type settingsFile struct {
 	Version     int               `json:"version"`
 	LibraryPath *string           `json:"library_path"`
 	Preferences *savedPreferences `json:"preferences,omitempty"`
+
+	// NexusProtocol is the displaced nxm:// handler to restore on
+	// unregister. Paths only, never secrets.
+	NexusProtocol       *savedNexusProtocol `json:"nexus_protocol,omitempty"`
+	NexusProtocolOptOut bool                `json:"nexus_protocol_opt_out,omitempty"`
+}
+
+type savedNexusProtocol struct {
+	Command     string `json:"command,omitempty"`
+	Icon        string `json:"icon,omitempty"`
+	Description string `json:"description,omitempty"`
+	DesktopFile string `json:"desktop_file,omitempty"`
 }
 
 type savedPreferences struct {
@@ -412,6 +425,17 @@ func (a *app) startup() {
 		}
 		a.prefs.Compact, a.prefs.ReduceMotion, a.prefs.ConfirmationDelay = prefs.Compact, prefs.ReduceMotion, prefs.ConfirmationDelay
 		a.applyPreferences()
+	}
+	if err == nil {
+		a.nexusOptOut = settings.NexusProtocolOptOut
+		if saved := settings.NexusProtocol; saved != nil {
+			a.nexusDisplaced = urlscheme.Snapshot{
+				Command:     saved.Command,
+				Icon:        saved.Icon,
+				Description: saved.Description,
+				DesktopFile: saved.DesktopFile,
+			}
+		}
 	}
 	switch {
 	case err != nil:

@@ -76,6 +76,7 @@ control by name, `shows` checks visible text, and `advance` moves the clock in 1
 | Shared controls, sizes and colors | `design.go`, `theme.go` |
 | Seasonal dates, effects and mascot | `seasonal.go`, `particles.go`, `brand.go` |
 | Update check, download and restart | `update.go` |
+| Nexus downloads, `nxm://` handler and API key | `nexus.go`, `nexus_protocol.go`, `nexus_settings.go`, `internal/nexus/`, `internal/secret/`, `internal/urlscheme/` |
 | Game detection and single-instance lock | `gamerun*.go`, `lock*.go` |
 
 ## State and logic

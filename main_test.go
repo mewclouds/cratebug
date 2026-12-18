@@ -831,7 +831,7 @@ func open(t *testing.T) (*app, *vapp.Driver) {
 	t.Helper()
 	isolateSettings(t)
 	a := newApp()
-	driver, err := vapp.NewDriver(ui.Configure(ui.NewPage(a.pageConfig()), config()), nil)
+	driver, err := vapp.NewDriver(ui.Configure(ui.NewPage(a.pageConfig()), config(a)), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

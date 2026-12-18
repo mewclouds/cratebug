@@ -218,6 +218,11 @@ func (a *app) workspaceWork(c ui.C) {
 	if err != nil {
 		op.Failure = err.Error()
 	}
+	// A Nexus temp file is dead once its prepare failed or its install
+	// attempt finished; the review path above keeps it alive meanwhile.
+	if (task.sources != nil && err != nil) || task.installs != nil {
+		op.cleanupNexus()
+	}
 	if task.sources == nil {
 		a.rescan()
 	}

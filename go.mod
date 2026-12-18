@@ -8,6 +8,8 @@ require github.com/vivaui/viva v0.6.12
 
 require github.com/fsnotify/fsnotify v1.10.1
 
+require github.com/Microsoft/go-winio v0.6.4 // indirect
+
 require (
 	github.com/dsnet/compress v0.0.0-20171208185109-cc9eb1d7ad76 // indirect
 	github.com/ebitengine/purego v0.11.1 // indirect
