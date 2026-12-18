@@ -50,6 +50,39 @@ func TestApplyInspection(t *testing.T) {
 	if !strings.Contains(degraded.Entries[0].Issue, "Failed to read UTOC") {
 		t.Fatalf("partial worker result was not reported on the entry: %+v", degraded.Entries[0])
 	}
+
+	// Only IoStore container encryption counts. A routinely encrypted
+	// companion pak index must not flag the bundle (the old UAssetTool
+	// check looked at the utoc container flag alone), and classic paks
+	// never count.
+	falseValue, trueValue := false, true
+	for _, tc := range []struct {
+		name     string
+		format   pakbridge.Format
+		ioStore  *bool
+		pakIndex *bool
+		want     bool
+	}{
+		{"pak index only does not count", pakbridge.FormatIoStore, &falseValue, &trueValue, false},
+		{"io store container counts", pakbridge.FormatIoStore, &trueValue, &trueValue, true},
+		{"classic pak never counts", pakbridge.FormatPak, nil, &trueValue, false},
+	} {
+		report.Bundles[0].Format = tc.format
+		report.Bundles[0].Status = pakbridge.StatusInspected
+		report.Bundles[0].Category = "Mesh"
+		report.Bundles[0].Issues = nil
+		report.Bundles[0].Files.Ucas = []string{ucas}
+		report.Bundles[0].IoStorePaths = []string{`Marvel\Content\Marvel\Characters\1054\1054301\Meshes\SK_1054.uasset`}
+		report.Bundles[0].IoStoreEncrypted = tc.ioStore
+		report.Bundles[0].PakIndexEncrypted = tc.pakIndex
+		result, err := applyInspection(Snapshot{Entries: []Entry{{Name: "skin", Files: []string{pak, utoc, ucas}, Category: "Uncategorized"}}}, report, testCharacters())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := result.Entries[0].Encrypted; got != tc.want {
+			t.Errorf("%s: Encrypted = %t, want %t", tc.name, got, tc.want)
+		}
+	}
 }
 
 func testCharacters() modtype.CharacterTable {

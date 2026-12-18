@@ -41,7 +41,9 @@ type Entry struct {
 	// primary, none of them mutable. Orphaned marks sidecars with no primary.
 	Ambiguous bool
 	Orphaned  bool
-	// Encrypted reports that Pakvals saw encryption on the bundle. It is
+	// Encrypted reports IoStore container encryption only, matching the
+	// old UAssetTool check: a Marvel Rivals pak index is routinely
+	// encrypted and does not count, and classic PAKs report false. It is
 	// informational only; Cratebug never encrypts or decrypts.
 	Encrypted bool
 	primaries int
@@ -273,7 +275,7 @@ func applyInspection(snapshot Snapshot, report pakbridge.Report, characters modt
 		}
 		item.Incomplete = bundle.Status == pakbridge.StatusIncomplete
 		item.Ambiguous = item.Ambiguous || bundle.Status == pakbridge.StatusAmbiguous
-		item.Encrypted = (bundle.IoStoreEncrypted != nil && *bundle.IoStoreEncrypted) || (bundle.PakIndexEncrypted != nil && *bundle.PakIndexEncrypted)
+		item.Encrypted = bundle.IoStoreEncrypted != nil && *bundle.IoStoreEncrypted
 		switch bundle.Status {
 		case pakbridge.StatusIncomplete:
 			var missing []string
