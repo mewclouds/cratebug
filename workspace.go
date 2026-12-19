@@ -135,6 +135,12 @@ func (a *app) installReview(op *operation, bundles []workspace.Bundle, folder st
 			op.installFolders[index] = defaultFolder
 		}
 	}
+	if len(op.installSelected) != len(bundles) {
+		op.installSelected = make([]bool, len(bundles))
+		for index := range op.installSelected {
+			op.installSelected[index] = true
+		}
+	}
 	op.Installs = nil
 	op.installAssignments = nil
 	op.Plan.Entries = nil
@@ -157,12 +163,16 @@ func (a *app) installReview(op *operation, bundles []workspace.Bundle, folder st
 		displayKey := workspace.EntryKey(relative, display)
 		var details []string
 		status := entryReady
+		selectable := !bundle.Incomplete && !occupied[key] && !occupied[displayKey]
 		switch {
 		case bundle.Incomplete:
 			details = append(details, "Missing files")
 			status = entrySkipped
 		case occupied[key] || occupied[displayKey]:
 			details = append(details, "Name already in use")
+			status = entrySkipped
+		case !op.installSelected[index]:
+			details = append(details, "Not selected")
 			status = entrySkipped
 		default:
 			occupied[key] = true
@@ -180,6 +190,7 @@ func (a *app) installReview(op *operation, bundles []workspace.Bundle, folder st
 			details = append(details, bundle.Category)
 		}
 		entry := note(display, strings.Join(details, " · "), status)
+		entry.selectable = selectable
 		entry.Item = Mod{ID: index, Folder: destination, Name: display, Portrait: bundle.Portrait, Hero: bundle.Hero, Category: bundle.Category}
 		op.Plan.Entries = append(op.Plan.Entries, entry)
 	}

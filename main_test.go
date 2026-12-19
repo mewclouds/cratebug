@@ -1149,6 +1149,46 @@ func TestInstallReviewRetargetsDestination(t *testing.T) {
 	}
 }
 
+func TestInstallReviewPerModSelection(t *testing.T) {
+	a, driver := open(t)
+	loadFixtureLibrary(t, a)
+	op := &operation{Title: "Install mods", Request: operationRequest{Kind: requestInstall}, Draft: draft{Folder: Root}, Phase: phaseRunning, open: true, Folders: a.folders}
+	bundles := []workspace.Bundle{
+		{Name: "alpha_9999999_P", Files: []string{"alpha_9999999_P.pak"}},
+		{Name: "beta_9999999_P", Files: []string{"beta_9999999_P.pak"}},
+	}
+	a.installReview(op, bundles, "")
+	if len(op.Installs) != 2 || len(op.installAssignments) != 2 {
+		t.Fatalf("both selected by default: installs=%d assignments=%d", len(op.Installs), len(op.installAssignments))
+	}
+
+	a.op = op
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	if !hasControl(driver, "Install alpha") || !hasControl(driver, "Install beta") {
+		t.Fatalf("per-mod selection controls missing; hits: %v", driver.Snapshot().Hits)
+	}
+
+	op.installSelected[0] = false
+	a.installReview(op, bundles, "")
+	if len(op.Installs) != 1 || op.Installs[0].Name != "beta_9999999_P" || len(op.installAssignments) != 1 {
+		t.Fatalf("deselected bundle still installs: %+v", op.Installs)
+	}
+	if op.Plan.Entries[0].Status != entrySkipped || !strings.Contains(op.Plan.Entries[0].Detail, "Not selected") || !op.Plan.Entries[0].selectable {
+		t.Fatalf("deselected entry: %+v", op.Plan.Entries[0])
+	}
+	if op.Plan.Entries[1].Status != entryReady {
+		t.Fatalf("remaining entry not ready: %+v", op.Plan.Entries[1])
+	}
+
+	op.installSelected[1] = false
+	a.installReview(op, bundles, "")
+	if len(op.Installs) != 0 || len(op.installAssignments) != 0 || op.Plan.ready() != 0 {
+		t.Fatalf("all deselected: installs=%d assignments=%d ready=%d", len(op.Installs), len(op.installAssignments), op.Plan.ready())
+	}
+}
+
 func TestSidebarUpdaterWalksThroughItsStates(t *testing.T) {
 	releaseCheck := make(chan struct{})
 	fetchRelease = func(ctx context.Context) (updateResult, error) {

@@ -104,6 +104,9 @@ type entry struct {
 	Status entryStatus
 	Change changeKind
 	Item   Mod
+	// selectable marks install entries the user may toggle. It is false
+	// for incomplete bundles and name collisions.
+	selectable bool
 }
 
 func note(name, detail string, status entryStatus) entry {
@@ -171,6 +174,9 @@ type operation struct {
 	// installFolders holds the chosen destination folder per bundle,
 	// parallel to installBundles (and to Plan.Entries during review).
 	installFolders []Folder
+	// installSelected holds the chosen inclusion per bundle, parallel to
+	// installBundles. Deselected ready bundles show as skipped.
+	installSelected []bool
 	// installAssignments is the ready-to-apply subset with destinations.
 	installAssignments []installAssignment
 	Title              string
@@ -700,6 +706,12 @@ func (a *app) operationEntries(c ui.C, op *operation, completed bool) {
 			a.well(c.KeyInt(index)).Gap(2).PadX(14).PadY(10).Children(func() {
 				ui.Row(c).Justify(ui.Between).Items(ui.Center).Gap(12).Children(func() {
 					ui.Row(c).Items(ui.Center).Gap(10).Grow(1).Shrink(1).Children(func() {
+						if op.Request.Kind == requestInstall && !completed && op.Phase == phaseReview && each.Item.ID >= 0 && each.Item.ID < len(op.installSelected) {
+							bundleIndex := each.Item.ID
+							if a.check(c, &op.installSelected[bundleIndex], false, !each.selectable, "Install "+each.Name).Changed() {
+								rebuild = true
+							}
+						}
 						if each.Item.Name != "" {
 							a.portrait(c, &each.Item, 36)
 						}
