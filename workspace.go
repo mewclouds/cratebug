@@ -198,8 +198,11 @@ func (a *app) installReview(op *operation, bundles []workspace.Bundle, folder st
 }
 
 func (op *operation) folderIDForRelative(relative string) Folder {
+	// Compare through relative(), not option.Path: option paths join
+	// with "/" for display, while destinations arrive from relative()
+	// with OS separators, so nested folders would never match.
 	for _, option := range op.Folders.options() {
-		if option.Path == relative {
+		if path, ok := op.Folders.relative(option.ID); ok && path == relative {
 			return option.ID
 		}
 	}

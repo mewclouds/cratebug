@@ -1147,6 +1147,25 @@ func TestInstallReviewRetargetsDestination(t *testing.T) {
 	if len(op.Installs) != 1 || len(op.installAssignments) != 1 || op.installAssignments[0].Folder != "" {
 		t.Fatalf("back to root: installs=%d assignments=%+v", len(op.Installs), op.installAssignments)
 	}
+
+	// A nested start folder must be recognised as the default destination
+	// (option paths use "/", relative paths use OS separators).
+	nested := Folder(customFolder + 10)
+	a.folders.nodes = append(a.folders.nodes, folderNode{ID: nested, Parent: Characters, Name: "balls"})
+	nestedPath, ok := a.folders.relative(nested)
+	if !ok {
+		t.Fatal("nested folder has no relative path")
+	}
+	a.entries[100] = library.Entry{Folder: nestedPath, Name: "skin_9999999_P"}
+	op.Folders = a.folders
+	op.installFolders = nil
+	a.installReview(op, bundles, nestedPath)
+	if op.installFolders[0] != nested {
+		t.Fatalf("nested default destination = %v, want %v", op.installFolders[0], nested)
+	}
+	if len(op.Installs) != 0 || op.Plan.Entries[0].Status != entrySkipped {
+		t.Fatalf("nested occupied destination not skipped: %+v", op.Plan.Entries)
+	}
 }
 
 func TestInstallReviewPerModSelection(t *testing.T) {
