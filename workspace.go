@@ -13,13 +13,19 @@ import (
 	"github.com/vivaui/viva/ui"
 )
 
-type workspaceTask struct {
-	sources     []string
-	installs    []workspace.Bundle
-	changes     []workspace.Change
-	folder      *workspace.FolderChange
+type installGroup struct {
 	destination string
-	library     string
+	bundles     []workspace.Bundle
+}
+
+type workspaceTask struct {
+	sources       []string
+	installs      []workspace.Bundle
+	installGroups []installGroup
+	changes       []workspace.Change
+	folder        *workspace.FolderChange
+	destination   string
+	library       string
 }
 
 func runWorkspaceTask(ctx context.Context, task *workspaceTask) (bundles []workspace.Bundle, err error) {
@@ -46,6 +52,12 @@ func runWorkspaceTask(ctx context.Context, task *workspaceTask) (bundles []works
 	switch {
 	case task.folder != nil:
 		err = folder.ChangeFolder(ctx, *task.folder)
+	case task.installGroups != nil:
+		for _, group := range task.installGroups {
+			if err = folder.Install(ctx, group.destination, group.bundles); err != nil {
+				break
+			}
+		}
 	case task.installs != nil:
 		err = folder.Install(ctx, task.destination, task.installs)
 	default:
@@ -103,6 +115,8 @@ func (a *app) prepareInstall(paths []string) {
 		return
 	}
 	a.op = &operation{Title: "Install mods", Request: operationRequest{Kind: requestInstall}, Phase: phaseRunning, open: true}
+	a.op.Folders = Folders{nodes: slices.Clone(a.folders.nodes), next: a.folders.next}
+	a.op.Draft.Folder = a.installFolder()
 	folder, ok := a.folders.relative(a.installFolder())
 	if !ok {
 		a.op.Phase, a.op.Failure = phaseFinished, "The destination folder is unavailable."
@@ -113,6 +127,17 @@ func (a *app) prepareInstall(paths []string) {
 }
 
 func (a *app) installReview(op *operation, bundles []workspace.Bundle, folder string) {
+	op.installBundles = bundles
+	if len(op.installFolders) != len(bundles) {
+		defaultFolder := op.folderIDForRelative(folder)
+		op.installFolders = make([]Folder, len(bundles))
+		for index := range op.installFolders {
+			op.installFolders[index] = defaultFolder
+		}
+	}
+	op.Installs = nil
+	op.installAssignments = nil
+	op.Plan.Entries = nil
 	op.InstallDestination = folder
 	occupied := map[string]bool{}
 	for _, existing := range a.entries {
@@ -120,10 +145,16 @@ func (a *app) installReview(op *operation, bundles []workspace.Bundle, folder st
 		display, _ := workspace.NamePriority(existing.Name)
 		occupied[workspace.EntryKey(existing.Folder, display)] = true
 	}
-	for _, bundle := range bundles {
-		key := workspace.EntryKey(folder, bundle.Name)
+	for index, bundle := range bundles {
+		destination := op.installFolders[index]
+		relative, ok := op.Folders.relative(destination)
+		if !ok {
+			relative = folder
+			destination = Root
+		}
+		key := workspace.EntryKey(relative, bundle.Name)
 		display, _ := workspace.NamePriority(bundle.Name)
-		displayKey := workspace.EntryKey(folder, display)
+		displayKey := workspace.EntryKey(relative, display)
 		var details []string
 		status := entryReady
 		switch {
@@ -137,6 +168,7 @@ func (a *app) installReview(op *operation, bundles []workspace.Bundle, folder st
 			occupied[key] = true
 			occupied[displayKey] = true
 			op.Installs = append(op.Installs, bundle)
+			op.installAssignments = append(op.installAssignments, installAssignment{Bundle: bundle, Folder: relative})
 		}
 		if bundle.HeroName != "" {
 			details = append(details, bundle.HeroName)
@@ -148,10 +180,19 @@ func (a *app) installReview(op *operation, bundles []workspace.Bundle, folder st
 			details = append(details, bundle.Category)
 		}
 		entry := note(display, strings.Join(details, " · "), status)
-		entry.Item = Mod{Name: display, Portrait: bundle.Portrait, Hero: bundle.Hero, Category: bundle.Category}
+		entry.Item = Mod{ID: index, Folder: destination, Name: display, Portrait: bundle.Portrait, Hero: bundle.Hero, Category: bundle.Category}
 		op.Plan.Entries = append(op.Plan.Entries, entry)
 	}
 	op.Phase = phaseReview
+}
+
+func (op *operation) folderIDForRelative(relative string) Folder {
+	for _, option := range op.Folders.options() {
+		if option.Path == relative {
+			return option.ID
+		}
+	}
+	return Root
 }
 
 func (a *app) startWorkspaceOperation(op *operation) {
@@ -164,7 +205,22 @@ func (a *app) startWorkspaceOperation(op *operation) {
 		return
 	}
 	if op.Installs != nil {
-		a.workTask = &workspaceTask{installs: op.Installs, destination: op.InstallDestination, library: a.taskLibrary()}
+		if len(op.installAssignments) > 0 {
+			var groups []installGroup
+			positions := map[string]int{}
+			for _, assignment := range op.installAssignments {
+				position, exists := positions[assignment.Folder]
+				if !exists {
+					position = len(groups)
+					positions[assignment.Folder] = position
+					groups = append(groups, installGroup{destination: assignment.Folder})
+				}
+				groups[position].bundles = append(groups[position].bundles, assignment.Bundle)
+			}
+			a.workTask = &workspaceTask{installGroups: groups, library: a.taskLibrary()}
+		} else {
+			a.workTask = &workspaceTask{installs: op.Installs, destination: op.InstallDestination, library: a.taskLibrary()}
+		}
 		return
 	}
 	var changes []workspace.Change
@@ -220,7 +276,7 @@ func (a *app) workspaceWork(c ui.C) {
 	}
 	// A Nexus temp file is dead once its prepare failed or its install
 	// attempt finished; the review path above keeps it alive meanwhile.
-	if (task.sources != nil && err != nil) || task.installs != nil {
+	if (task.sources != nil && err != nil) || task.installs != nil || task.installGroups != nil {
 		op.cleanupNexus()
 	}
 	if task.sources == nil {

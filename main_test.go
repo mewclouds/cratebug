@@ -1115,6 +1115,40 @@ func TestInstallReviewCarriesBundleIdentity(t *testing.T) {
 	}
 }
 
+func TestInstallReviewRetargetsDestination(t *testing.T) {
+	a, driver := open(t)
+	loadFixtureLibrary(t, a)
+	a.entries = map[int]library.Entry{99: {Folder: "Characters", Name: "skin_9999999_P"}}
+	op := &operation{Title: "Install mods", Request: operationRequest{Kind: requestInstall}, Draft: draft{Folder: Root}, Phase: phaseRunning, open: true, Folders: a.folders}
+	bundles := []workspace.Bundle{{
+		Name: "skin_9999999_P", Files: []string{"skin_9999999_P.pak"},
+		Portrait: "1054301", Hero: "1054", HeroName: "Phoenix", SkinName: "Ice Phoenix", Category: "Mesh",
+	}}
+	a.installReview(op, bundles, "")
+	if len(op.Installs) != 1 {
+		t.Fatalf("root install not ready: %+v", op.Plan.Entries)
+	}
+	op.installFolders[0] = Characters
+	a.op = op
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	if !shows(driver, "Destination folder") {
+		t.Fatalf("install review has no destination choice; labels: %v", driver.Snapshot().Labels)
+	}
+
+	a.installReview(op, bundles, "")
+	if len(op.Installs) != 0 || len(op.installAssignments) != 0 || op.Plan.Entries[0].Status != entrySkipped || op.Plan.Entries[0].Item.Folder != Characters {
+		t.Fatalf("occupied destination: installs=%d assignments=%+v entries=%+v", len(op.Installs), op.installAssignments, op.Plan.Entries)
+	}
+
+	op.installFolders[0] = Root
+	a.installReview(op, bundles, "")
+	if len(op.Installs) != 1 || len(op.installAssignments) != 1 || op.installAssignments[0].Folder != "" {
+		t.Fatalf("back to root: installs=%d assignments=%+v", len(op.Installs), op.installAssignments)
+	}
+}
+
 func TestSidebarUpdaterWalksThroughItsStates(t *testing.T) {
 	releaseCheck := make(chan struct{})
 	fetchRelease = func(ctx context.Context) (updateResult, error) {

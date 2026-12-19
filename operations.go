@@ -156,10 +156,23 @@ const (
 	phaseFinished
 )
 
+// installAssignment is one ready bundle and its chosen destination
+// folder (relative to the library root, "" for root).
+type installAssignment struct {
+	Bundle workspace.Bundle
+	Folder string
+}
+
 type operation struct {
 	Request            operationRequest
 	Installs           []workspace.Bundle
 	InstallDestination string
+	installBundles     []workspace.Bundle
+	// installFolders holds the chosen destination folder per bundle,
+	// parallel to installBundles (and to Plan.Entries during review).
+	installFolders []Folder
+	// installAssignments is the ready-to-apply subset with destinations.
+	installAssignments []installAssignment
 	Title              string
 	Original           []Mod
 	Folders            Folders
@@ -540,15 +553,17 @@ func (a *app) field(c ui.C, label string, control func()) {
 	})
 }
 
-func (a *app) folderChoice(c ui.C, op *operation) {
+func (a *app) folderChoice(c ui.C, op *operation) bool {
+	changed := false
 	a.field(c, "Destination folder", func() {
 		options := op.Folders.options()
 		ids := make([]Folder, len(options))
 		for index, option := range options {
 			ids[index] = option.ID
 		}
-		choice(a, c, &op.Draft.Folder, ids, op.Folders.displayPath, "Destination folder")
+		changed = choice(a, c, &op.Draft.Folder, ids, op.Folders.displayPath, "Destination folder").Changed()
 	})
+	return changed
 }
 
 func (a *app) operationConfigure(c ui.C, op *operation) {
@@ -588,25 +603,25 @@ func (a *app) input(c ui.C, value *string, label string) ui.Box {
 
 func (a *app) operationReview(c ui.C, op *operation) {
 	p := &a.p
-	ready, skipped, blocked := 0, 0, 0
-	for _, entry := range op.Plan.Entries {
-		switch entry.Status {
-		case entryReady:
-			ready++
-		case entrySkipped:
-			skipped++
-		case entryBlocked:
-			blocked++
-		}
-	}
-	summary := fmt.Sprintf("%d ready", ready)
-	if skipped > 0 {
-		summary += fmt.Sprintf(" · %d skipped", skipped)
-	}
-	if blocked > 0 {
-		summary += fmt.Sprintf(" · %d blocked", blocked)
-	}
 	ui.Column(c).Gap(12).Children(func() {
+		ready, skipped, blocked := 0, 0, 0
+		for _, entry := range op.Plan.Entries {
+			switch entry.Status {
+			case entryReady:
+				ready++
+			case entrySkipped:
+				skipped++
+			case entryBlocked:
+				blocked++
+			}
+		}
+		summary := fmt.Sprintf("%d ready", ready)
+		if skipped > 0 {
+			summary += fmt.Sprintf(" · %d skipped", skipped)
+		}
+		if blocked > 0 {
+			summary += fmt.Sprintf(" · %d blocked", blocked)
+		}
 		ui.Row(c).Items(ui.Center).Gap(8).Children(func() {
 			if op.Plan.Destructive {
 				ui.Icon(c, icons.TriangleAlert).Size(iconSize, iconSize).Color(p.Warning)
@@ -670,6 +685,7 @@ func (a *app) operationEntries(c ui.C, op *operation, completed bool) {
 		if len(matches) == 0 {
 			a.muted(c, "No matching mods")
 		}
+		rebuild := false
 		for index := page * pageSize; index < len(matches) && index < (page+1)*pageSize; index++ {
 			each := matches[index]
 			status, color := "Ready", p.MutedForeground
@@ -696,6 +712,19 @@ func (a *app) operationEntries(c ui.C, op *operation, completed bool) {
 					})
 					ui.Text(c, status).Shrink(0).FontSize(smallSize).Color(color)
 				})
+				if op.Request.Kind == requestInstall && !completed && each.Item.ID >= 0 && each.Item.ID < len(op.installFolders) {
+					bundleIndex := each.Item.ID
+					a.field(c, "Destination folder", func() {
+						options := op.Folders.options()
+						ids := make([]Folder, len(options))
+						for optionIndex, option := range options {
+							ids[optionIndex] = option.ID
+						}
+						if choice(a, c, &op.installFolders[bundleIndex], ids, op.Folders.displayPath, "Destination folder").Changed() {
+							rebuild = true
+						}
+					})
+				}
 				if each.Change == changeDelete && !completed {
 					ui.Column(c).Gap(4).PadTop(4).Children(func() {
 						for _, file := range a.fileRows(&each.Item) {
@@ -706,6 +735,11 @@ func (a *app) operationEntries(c ui.C, op *operation, completed bool) {
 					})
 				}
 			})
+		}
+		// Rebuild after the loop: installReview replaces Plan.Entries,
+		// which the loop above is still rendering from this paint.
+		if rebuild {
+			a.installReview(op, op.installBundles, "")
 		}
 	})
 }
