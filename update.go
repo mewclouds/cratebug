@@ -27,7 +27,7 @@ import (
 )
 
 const (
-	appVersion      = "0.1.5"
+	appVersion      = "0.1.6"
 	updateOwner     = "mewclouds"
 	updateRepo      = "cratebug"
 	updateCountdown = 5 * time.Second
