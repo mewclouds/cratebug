@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"cratebug-viva/internal/gamerun"
 	"cratebug-viva/internal/library"
 	"cratebug-viva/internal/modtype"
 	"cratebug-viva/internal/workspace"
@@ -29,7 +30,7 @@ func TestMain(m *testing.M) {
 	nativeAppearance = func(vapp.Appearance) {}
 	systemReduceMotion = func() bool { return false }
 	nowFunc = func() time.Time { return time.Date(2026, 7, 1, 12, 0, 0, 0, time.Local) }
-	detectGameRunning = func() bool { return false }
+	gamerun.Running = func() (bool, error) { return false, nil }
 	resetUpdateStubs()
 	os.Exit(m.Run())
 }
@@ -104,11 +105,73 @@ func TestPreferencesSurviveRestart(t *testing.T) {
 	first.prefs.SeasonalSurprises = false
 	first.prefs.Compact, first.prefs.ReduceMotion = true, true
 	first.prefs.ConfirmationDelay = false
-	first.storePreferences()
+	first.storePreferences(first.prefs)
 	second := newApp()
 	prefs := second.prefs
 	if prefs.Appearance != appearanceLight || prefs.Accent != accentSky || prefs.Style != styleCratebug || !prefs.StylePinned || prefs.SeasonalSurprises || !prefs.Compact || !prefs.ReduceMotion || prefs.ConfirmationDelay {
 		t.Fatalf("unexpected saved preferences: %+v", prefs)
+	}
+}
+
+func TestFailedSettingsSaveKeepsPreviouslyAppliedValues(t *testing.T) {
+	a, driver := open(t)
+	a.scan(t.TempDir(), true)
+	awaitWorkspace(t, driver, a.location.ready)
+	path, err := settingsPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path+".tmp", 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	click(t, driver, "Settings")
+	click(t, driver, "Light")
+	if !a.p.Dark || a.prefs.Appearance != appearanceDark || !shows(driver, "Could not save preferences") {
+		t.Fatal("failed appearance save should leave Dark applied and show an error")
+	}
+	root := a.location.Path
+	a.settingsTab = settingsLibrary
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.QueueOpenDirectory(t.TempDir(), nil); err != nil {
+		t.Fatal(err)
+	}
+	click(t, driver, "Browse…")
+	if a.location.Path != root || !shows(driver, "Could not save the mod folder") {
+		t.Fatal("failed folder save should leave the current library open and show an error")
+	}
+}
+
+func TestSystemAppearanceFollowsChangesUntilPinned(t *testing.T) {
+	a, driver := open(t)
+	stop := a.watchAppearance()
+	t.Cleanup(stop)
+	click(t, driver, "Settings")
+	click(t, driver, "System")
+	driver.SetSystemAppearance(vapp.AppearanceLight)
+	if err := driver.Pump(); err != nil {
+		t.Fatal(err)
+	}
+	if a.p.Dark {
+		t.Fatal("the System preference did not follow the light appearance")
+	}
+	driver.SetSystemAppearance(vapp.AppearanceDark)
+	if err := driver.Pump(); err != nil {
+		t.Fatal(err)
+	}
+	if !a.p.Dark {
+		t.Fatal("the System preference did not follow the dark appearance")
+	}
+	click(t, driver, "Light")
+	driver.SetSystemAppearance(vapp.AppearanceLight)
+	driver.SetSystemAppearance(vapp.AppearanceDark)
+	if err := driver.Pump(); err != nil {
+		t.Fatal(err)
+	}
+	if a.p.Dark {
+		t.Fatal("the system appearance replaced the explicit Light preference")
 	}
 }
 
@@ -651,12 +714,39 @@ func TestCorruptSettingsAreQuarantinedAndRecovered(t *testing.T) {
 	if err := saveLibraryPath("Other Mods"); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte("{broken"), 0o644); err != nil {
+	broken = []byte("{broken")
+	if err := os.WriteFile(path, broken, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path+".tmp", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadSettings(); err == nil {
+		t.Fatal("failed recovery write was reported as successful")
+	}
+	if data, err := os.ReadFile(path); err != nil || !slices.Equal(data, broken) {
+		t.Fatalf("failed recovery must leave its primary available for retry: %v", err)
+	}
+	if err := os.Remove(path + ".tmp"); err != nil {
 		t.Fatal(err)
 	}
 	if settings, err := loadSettings(); err != nil || settings.LibraryPath == nil || *settings.LibraryPath != "Mods" {
 		t.Fatalf("backup recovery: %+v, %v", settings.LibraryPath, err)
 	}
+}
+
+func TestStartupReportsSettingsRecovery(t *testing.T) {
+	home := isolateSettings(t)
+	path := filepath.Join(home, "Cratebug", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("invalid"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e := reopenE2E(t)
+	e.expect("text", "Cratebug recovered its settings")
+	e.expect("text", "started with defaults")
 }
 
 func TestScanGroupsBundleFilesByFolder(t *testing.T) {
@@ -938,6 +1028,31 @@ func TestDeleteWaitsForTheAcknowledgement(t *testing.T) {
 	}
 }
 
+func TestFoldersVisibleSortsSiblingsAlphabetically(t *testing.T) {
+	folders := &Folders{nodes: []folderNode{
+		{ID: customFolder + 2, Parent: Root, Name: "zebra"},
+		{ID: customFolder, Parent: Root, Name: "Apple"},
+		{ID: customFolder + 1, Parent: Root, Name: "kitty"},
+		{ID: customFolder + 4, Parent: customFolder, Name: "snow"},
+		{ID: customFolder + 3, Parent: customFolder, Name: "Baxter"},
+	}}
+	expanded := map[Folder]bool{customFolder: true}
+	got := folders.visible(expanded)
+	var names []string
+	for _, entry := range got[1:] {
+		names = append(names, folders.name(entry.ID))
+	}
+	want := []string{"Apple", "Baxter", "snow", "kitty", "zebra"}
+	if len(names) != len(want) {
+		t.Fatalf("visible folders = %v, want %v", names, want)
+	}
+	for i := range want {
+		if names[i] != want[i] {
+			t.Fatalf("visible folders = %v, want %v", names, want)
+		}
+	}
+}
+
 func TestSearchNarrowsTheList(t *testing.T) {
 	a, driver := open(t)
 	loadFixtureLibrary(t, a)
@@ -1067,17 +1182,19 @@ func TestWatcherRescansWithoutLeavingSettings(t *testing.T) {
 }
 
 func TestGameRunningBlocksWorkspaceOperation(t *testing.T) {
-	a, _ := open(t)
-	loadFixtureLibrary(t, a)
-	detectGameRunning = func() bool { return true }
-	t.Cleanup(func() { detectGameRunning = func() bool { return false } })
-	a.openOperation(operationRequest{Kind: requestBatch, Batch: batchDelete, IDs: []int{1}})
-	if a.op == nil {
-		t.Fatal("operation did not open")
-	}
-	a.startWorkspaceOperation(a.op)
-	if a.op.Phase != phaseFinished || !strings.Contains(a.op.Failure, "Close Marvel Rivals") {
-		t.Fatalf("game-running gate: phase=%v failure=%q", a.op.Phase, a.op.Failure)
+	e := newE2E(t)
+	root := e.browseTemp()
+	source := filepath.Join(t.TempDir(), "Blocked.pak")
+	e.check(os.WriteFile(source, []byte("source"), 0o600))
+	e.pick(source)
+	e.wait("1 ready")
+	previous := gamerun.Running
+	gamerun.Running = func() (bool, error) { return true, nil }
+	t.Cleanup(func() { gamerun.Running = previous })
+	e.click("Install")
+	e.wait("Close Marvel Rivals")
+	if _, err := os.Stat(filepath.Join(root, "Blocked.pak")); !os.IsNotExist(err) {
+		t.Fatalf("game-running gate allowed the install: %v", err)
 	}
 }
 
@@ -1092,6 +1209,28 @@ func TestSecondInstanceLockFails(t *testing.T) {
 	}()
 	if err := acquireInstanceLock(); err == nil {
 		t.Fatal("second acquire unexpectedly succeeded")
+	}
+}
+
+func TestPlainSecondLaunchWakesTheExistingWindow(t *testing.T) {
+	a := &app{}
+	wakes := 0
+	driver, err := vapp.NewDriver(vapp.Config{
+		Width: 920, Height: 620,
+		Invalidator: &a.invalidator,
+		OnWake:      func() { wakes++ },
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer driver.Close()
+	before := wakes
+	a.receiveLaunch("")
+	if err := driver.Pump(); err != nil {
+		t.Fatal(err)
+	}
+	if wakes != before+1 {
+		t.Fatalf("plain launch should wake the existing window once, got %d wakes", wakes-before)
 	}
 }
 

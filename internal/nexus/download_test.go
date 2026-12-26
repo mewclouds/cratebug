@@ -56,7 +56,7 @@ func TestDownloadRejectsNonHTTPS(t *testing.T) {
 func TestDownloadRejectsUnsupportedFileName(t *testing.T) {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	defer server.Close()
-	for _, name := range []string{"", "mod.exe", "mod.rar", ".."} {
+	for _, name := range []string{"", "mod.exe", "mod.txt", ".."} {
 		_, _, err := Download(context.Background(), DownloadLink{URI: server.URL}, FileInfo{FileName: name}, server.Client(), nil)
 		if err == nil {
 			t.Errorf("file name %q accepted", name)

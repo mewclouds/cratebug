@@ -148,10 +148,16 @@ func (f *Folders) visible(expanded map[Folder]bool) []folderEntry {
 	entries := []folderEntry{{Root, 0}}
 	var walk func(parent Folder, depth int)
 	walk = func(parent Folder, depth int) {
+		var siblings []folderNode
 		for _, node := range f.nodes {
-			if node.Parent != parent {
-				continue
+			if node.Parent == parent {
+				siblings = append(siblings, node)
 			}
+		}
+		sort.SliceStable(siblings, func(i, j int) bool {
+			return strings.ToLower(siblings[i].Name) < strings.ToLower(siblings[j].Name)
+		})
+		for _, node := range siblings {
 			entries = append(entries, folderEntry{node.ID, depth})
 			if expanded[node.ID] {
 				walk(node.ID, depth+1)

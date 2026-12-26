@@ -1,9 +1,10 @@
 package workspace
 
 import (
+	"archive/tar"
 	"archive/zip"
+	"compress/gzip"
 	"context"
-	"cratebug-viva/internal/modtype"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -13,8 +14,15 @@ import (
 	"testing"
 	"time"
 
+	"cratebug-viva/internal/gamerun"
 	"cratebug-viva/internal/library"
+	"cratebug-viva/internal/modtype"
 )
+
+func TestMain(m *testing.M) {
+	gamerun.Running = func() (bool, error) { return false, nil }
+	os.Exit(m.Run())
+}
 
 func writeTestFile(t *testing.T, name, data string) {
 	t.Helper()
@@ -36,6 +44,136 @@ func openWorkspace(t *testing.T) (*Workspace, string, string) {
 		}
 	})
 	return w, libraryDir, config
+}
+
+func TestToggleAndTagKeepPriorityZeroFilenames(t *testing.T) {
+	w, root, _ := openWorkspace(t)
+	ctx := context.Background()
+	writeTestFile(t, filepath.Join(root, "Plain.pak"), "plain")
+	writeTestFile(t, filepath.Join(root, "!Marked.pak"), "marked")
+	for _, file := range []string{"Plain", "!Marked"} {
+		var before library.Entry
+		for _, entry := range scanNames(t, root).Entries {
+			if entry.Name == file {
+				before = entry
+			}
+		}
+		name, priority := NamePriority(file)
+		change := Change{Before: before, Name: name, Priority: priority, Enabled: true, Tags: "Favorite"}
+		if err := w.Apply(ctx, []Change{change}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(filepath.Join(root, file+".pak")); err != nil {
+			t.Fatal(err)
+		}
+		for _, entry := range scanNames(t, root).Entries {
+			if entry.Name == file {
+				change.Before = entry
+			}
+		}
+		change.Enabled = false
+		if err := w.Apply(ctx, []Change{change}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(filepath.Join(root, file+".pak_crateoff")); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestInstallBatchRollsBackAllDestinations(t *testing.T) {
+	w, root, _ := openWorkspace(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := os.Mkdir(filepath.Join(root, "Other"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "Same name.pak")
+	writeTestFile(t, path, "mod")
+	bundles, err := PrepareInstall(ctx, []string{path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	groups := []InstallGroup{{Bundles: bundles}, {Folder: "Other", Bundles: bundles}}
+	first := filepath.Join(root, filepath.Base(path))
+	second := filepath.Join(root, "Other", filepath.Base(path))
+	if err := w.InstallBatch(cancelAfterPublish{ctx, first, cancel}, groups); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected cancellation during publish, got %v", err)
+	}
+	for _, target := range []string{first, second, filepath.Join(root, privateDir)} {
+		if _, err := os.Stat(target); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("rollback left %s: %v", target, err)
+		}
+	}
+	if err := w.InstallBatch(context.Background(), groups); err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []string{first, second} {
+		data, err := os.ReadFile(target)
+		if err != nil || string(data) != "mod" {
+			t.Fatalf("wrong installed content in %s: %q, %v", target, data, err)
+		}
+	}
+}
+
+type cancelAfterPublish struct {
+	context.Context
+	target string
+	cancel context.CancelFunc
+}
+
+func (c cancelAfterPublish) Err() error {
+	if _, err := os.Stat(c.target); err == nil {
+		c.cancel()
+	}
+	return c.Context.Err()
+}
+
+func TestWorkspaceRejectsWritesWhenGameCheckFails(t *testing.T) {
+	w, root, config := openWorkspace(t)
+	ctx := context.Background()
+	writeTestFile(t, filepath.Join(root, "Installed.pak"), "installed")
+	entry := scanNames(t, root).Entries[0]
+	source := filepath.Join(t.TempDir(), "New.pak")
+	writeTestFile(t, source, "new")
+	bundles, err := PrepareInstall(ctx, []string{source})
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := gamerun.Running
+	t.Cleanup(func() { gamerun.Running = previous })
+	unavailable := errors.New("process snapshot failed")
+	gamerun.Running = func() (bool, error) { return false, unavailable }
+	for _, err := range []error{
+		w.Install(ctx, "", bundles),
+		w.ChangeFolder(ctx, FolderChange{Name: "Blocked"}),
+		w.Apply(ctx, []Change{{Before: entry, Name: entry.Name, Tags: "Blocked"}}),
+	} {
+		if !errors.Is(err, unavailable) {
+			t.Fatalf("expected game-check error, got %v", err)
+		}
+	}
+	for _, path := range []string{filepath.Join(root, "New.pak"), filepath.Join(root, "Blocked"), filepath.Join(config, tagsFile)} {
+		if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("unexpected write to %s: %v", path, err)
+		}
+	}
+	gamerun.Running = func() (bool, error) { return true, nil }
+	if err := w.Install(ctx, "", bundles); err == nil || !strings.Contains(err.Error(), "Close Marvel Rivals") {
+		t.Fatalf("expected running game to block install, got %v", err)
+	}
+	// A game starting during extraction must still block publication.
+	checks := 0
+	gamerun.Running = func() (bool, error) {
+		checks++
+		return checks > 1, nil
+	}
+	if err := w.Install(ctx, "", bundles); err == nil || !strings.Contains(err.Error(), "Close Marvel Rivals") {
+		t.Fatalf("expected a game started during staging to block install, got %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "New.pak")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("published despite the last check: %v", err)
+	}
 }
 
 func scanNames(t *testing.T, root string) library.Snapshot {
@@ -379,5 +517,61 @@ func TestInspectBundlesEnrichesIdentity(t *testing.T) {
 	}
 	if len(bundles) != 1 || bundles[0].Portrait != "1054301" || bundles[0].Category != "Mesh" {
 		t.Fatalf("zip identity: %+v", bundles)
+	}
+}
+
+func writeTarGz(t *testing.T, path string, entries map[string]string) {
+	t.Helper()
+	file, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gz := gzip.NewWriter(file)
+	tw := tar.NewWriter(gz)
+	for name, content := range entries {
+		header := &tar.Header{Name: name, Mode: 0o644, Size: int64(len(content))}
+		if err := tw.WriteHeader(header); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write([]byte(content)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := errors.Join(tw.Close(), gz.Close(), file.Close()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPrepareAndInstallTarGzArchive(t *testing.T) {
+	w, root, _ := openWorkspace(t)
+	ctx := context.Background()
+	archive := filepath.Join(t.TempDir(), "mod.tar.gz")
+	writeTarGz(t, archive, map[string]string{
+		"skin/Example_9999999_P.pak":  "pak",
+		"skin/Example_9999999_P.utoc": "utoc",
+		"skin/Example_9999999_P.ucas": "ucas",
+		"skin/readme.txt":             "ignored",
+	})
+	prepared, err := PrepareInstall(ctx, []string{archive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(prepared) != 1 || prepared[0].Incomplete || len(prepared[0].Files) != 3 {
+		t.Fatalf("incorrect tar bundle: %+v", prepared)
+	}
+	if err := w.Install(ctx, "", prepared); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := scanNames(t, root)
+	if len(snapshot.Entries) != 1 || snapshot.Entries[0].Name != "Example_9999999_P" {
+		t.Fatalf("tar bundle was not installed: %+v", snapshot.Entries)
+	}
+}
+
+func TestPrepareInstallRejectsUnsafeTarEntry(t *testing.T) {
+	archive := filepath.Join(t.TempDir(), "evil.tar.gz")
+	writeTarGz(t, archive, map[string]string{"../evil_9999999_P.pak": "x"})
+	if _, err := PrepareInstall(context.Background(), []string{archive}); err == nil {
+		t.Fatal("unsafe tar entry was accepted")
 	}
 }

@@ -82,6 +82,7 @@ type settingsFile struct {
 	// unregister. Paths only, never secrets.
 	NexusProtocol       *savedNexusProtocol `json:"nexus_protocol,omitempty"`
 	NexusProtocolOptOut bool                `json:"nexus_protocol_opt_out,omitempty"`
+	recoveryNotice      string
 }
 
 type savedNexusProtocol struct {
@@ -102,15 +103,24 @@ type savedPreferences struct {
 	SeasonalSurprises *bool      `json:"seasonal_surprises,omitempty"`
 }
 
-func (a *app) storePreferences() {
+func (a *app) storePreferences(prefs Preferences) {
 	settings, err := loadSettings()
 	if err == nil {
-		prefs := a.prefs
+		a.showSettingsRecovery(settings)
 		settings.Preferences = &savedPreferences{prefs.Appearance, prefs.Accent, prefs.Compact, prefs.ReduceMotion, prefs.ConfirmationDelay, prefs.Style, &prefs.StylePinned, &prefs.SeasonalSurprises}
 		err = saveSettings(settings)
 	}
 	if err != nil {
 		a.showError("Could not save preferences", err)
+		return
+	}
+	a.prefs = prefs
+	a.applyPreferences()
+}
+
+func (a *app) showSettingsRecovery(settings settingsFile) {
+	if settings.recoveryNotice != "" {
+		a.toaster.Show("Cratebug recovered its settings", settings.recoveryNotice, ui.ToastWarning)
 	}
 }
 
@@ -135,10 +145,8 @@ func settingsPath() (string, error) {
 	return current, nil
 }
 
-// loadSettings never fails on a corrupt file: the bad primary is renamed
-// aside to settings.json.corrupt, the last-known-good .bak is restored
-// (and rewritten as the primary), and a fresh document is the last resort.
-// A corrupt settings file must never block the app from starting.
+// An unreadable settings file is an error. An invalid document is
+// quarantined so a valid backup or fresh settings can be used.
 func loadSettings() (settingsFile, error) {
 	fresh := settingsFile{Version: settingsVersion}
 	path, err := settingsPath()
@@ -155,13 +163,26 @@ func loadSettings() (settingsFile, error) {
 	if settings, decodeErr := decodeSettings(data); decodeErr == nil {
 		return settings, nil
 	}
-	_ = os.Rename(path, path+".corrupt")
 	if backup, backupErr := os.ReadFile(path + ".bak"); backupErr == nil {
 		if settings, decodeErr := decodeSettings(backup); decodeErr == nil {
-			_ = os.WriteFile(path, backup, 0o644)
+			// Leave the primary available for another recovery attempt if
+			// writing the replacement fails.
+			if err := writeSettingsFile(path+".corrupt", data); err != nil {
+				return fresh, fmt.Errorf("preserve damaged settings: %w", err)
+			}
+			if err := writeSettingsFile(path, backup); err != nil {
+				return fresh, fmt.Errorf("restore settings backup: %w", err)
+			}
+			settings.recoveryNotice = "Cratebug restored your settings from a backup and saved the damaged file as settings.json.corrupt."
 			return settings, nil
 		}
+	} else if !errors.Is(backupErr, fs.ErrNotExist) {
+		return fresh, fmt.Errorf("read settings backup: %w", backupErr)
 	}
+	if err := os.Rename(path, path+".corrupt"); err != nil {
+		return fresh, fmt.Errorf("quarantine damaged settings: %w", err)
+	}
+	fresh.recoveryNotice = "Cratebug started with defaults and saved the damaged file as settings.json.corrupt."
 	return fresh, nil
 }
 
@@ -198,16 +219,18 @@ func saveSettings(settings settingsFile) error {
 		return err
 	}
 	if current, err := os.ReadFile(path); err == nil {
-		backupTemp := path + ".bak.tmp"
-		if err := os.WriteFile(backupTemp, current, 0o644); err != nil {
+		if err := writeSettingsFile(path+".bak", current); err != nil {
 			return err
 		}
-		if err := os.Rename(backupTemp, path+".bak"); err != nil {
-			return err
-		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
 	}
+	return writeSettingsFile(path, append(data, '\n'))
+}
+
+func writeSettingsFile(path string, data []byte) error {
 	temporary := path + ".tmp"
-	if err := os.WriteFile(temporary, append(data, '\n'), 0o644); err != nil {
+	if err := os.WriteFile(temporary, data, 0o644); err != nil {
 		return err
 	}
 	return os.Rename(temporary, path)
@@ -407,6 +430,7 @@ func stableHashRaw(key string) uint32 {
 
 func (a *app) startup() {
 	settings, err := loadSettings()
+	a.showSettingsRecovery(settings)
 	if prefs := settings.Preferences; err == nil && prefs != nil {
 		if prefs.Appearance >= appearanceDark && prefs.Appearance <= appearanceSystem {
 			a.prefs.Appearance = prefs.Appearance
@@ -467,6 +491,7 @@ func (a *app) scan(path string, save bool) {
 		a.location.SaveError = ""
 		if err := saveLibraryPath(path); err != nil {
 			a.location.SaveError = fmt.Sprintf("Could not save the mod folder: %v", err)
+			return
 		}
 	}
 	a.page = PageLibrary

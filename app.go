@@ -218,11 +218,26 @@ func (a *app) applyPreferences() {
 	dark := a.prefs.dark()
 	a.p = newPalette(dark, a.prefs.Accent, a.prefs.effectiveStyleAt(nowFunc()), a.prefs.ReduceMotion)
 	a.ground = a.p.Sidebar
-	if dark {
+	if a.prefs.Appearance == appearanceSystem {
+		nativeAppearance(vapp.AppearanceUnknown)
+	} else if dark {
 		nativeAppearance(vapp.AppearanceDark)
 	} else {
 		nativeAppearance(vapp.AppearanceLight)
 	}
+}
+
+func (a *app) watchAppearance() func() {
+	refresh := func() {
+		a.invalidator.Post(func() {
+			if a.prefs.Appearance == appearanceSystem && a.p.Dark != a.prefs.dark() {
+				a.applyPreferences()
+			}
+		})
+	}
+	stop := vapp.WatchSystemAppearance(refresh)
+	refresh()
+	return stop
 }
 
 func (a *app) touch() { a.version++ }
@@ -663,17 +678,20 @@ func main() {
 	}
 	staging, relaunch := relaunched()
 
-	var primaryApp atomic.Pointer[app]
-	var earlyLaunch atomic.Value
+	var launchMu sync.Mutex
+	var primaryApp *app
+	var earlyLink string
 	onLaunch := func(args []string) {
-		raw := nexus.FirstDownloadURL(args)
-		if raw == "" {
+		if len(args) > 0 && args[0] == relaunchFlag {
 			return
 		}
-		if running := primaryApp.Load(); running != nil {
-			running.receiveNexusURL(raw)
-		} else {
-			earlyLaunch.Store(raw)
+		raw := nexus.FirstDownloadURL(args)
+		launchMu.Lock()
+		defer launchMu.Unlock()
+		if primaryApp != nil {
+			primaryApp.receiveLaunch(raw)
+		} else if raw != "" {
+			earlyLink = raw
 		}
 	}
 	claim, forwarded, err := claimInstance(relaunch, onLaunch)
@@ -695,26 +713,43 @@ func main() {
 	}
 
 	a := newApp()
-	primaryApp.Store(a)
-	if raw, ok := earlyLaunch.Load().(string); ok && raw != "" {
-		a.receiveNexusURL(raw)
-	}
+	launchMu.Lock()
 	if raw := nexus.FirstDownloadURL(os.Args[1:]); raw != "" {
 		a.receiveNexusURL(raw)
 	}
+	if earlyLink != "" {
+		a.receiveNexusURL(earlyLink)
+	}
+	primaryApp = a
+	launchMu.Unlock()
 	if err := runMainWindow(a); err != nil {
 		log.Fatal(err)
 	}
 }
 
-// runMainWindow opens the one window and keeps its handle, so a later
-// nxm:// launch can bring the running copy to the front.
+func (a *app) receiveLaunch(raw string) {
+	if raw == "" {
+		a.invalidator.Post(a.raiseWindow)
+		return
+	}
+	a.receiveNexusURL(raw)
+}
+
+// A later launch uses this window instead of opening another one.
 func runMainWindow(a *app) error {
 	return vapp.RunApplication(func(application *vapp.Application) error {
 		application.OnOpenURL(a.receiveNexusURL)
-		window, err := ui.OpenWindow(application, config(a), a.pageConfig())
+		cfg := config(a)
+		var stopAppearance func()
+		cfg.OnClosed = func() {
+			if stopAppearance != nil {
+				stopAppearance()
+			}
+		}
+		window, err := ui.OpenWindow(application, cfg, a.pageConfig())
 		if err == nil {
 			a.window.Store(window)
+			stopAppearance = a.watchAppearance()
 		}
 		return err
 	})

@@ -18,6 +18,7 @@ import (
 	"unicode"
 	"unicode/utf16"
 
+	"cratebug-viva/internal/gamerun"
 	"cratebug-viva/internal/library"
 )
 
@@ -161,15 +162,23 @@ func newStem(original, name string, priority int) (string, error) {
 	if priority < 0 {
 		return "", errors.New("priority must be zero or greater")
 	}
+	oldName, oldPriority := NamePriority(original)
+	if priority == oldPriority && name == oldName {
+		return original, nil
+	}
 	if err := validateName(name); err != nil {
 		return "", err
 	}
-	stem := name + "_" + strings.Repeat("9", priority+6) + "_P"
-	if priority == 0 {
+	stem := name
+	decoded, _ := NamePriority(name)
+	switch {
+	case priority > 0:
+		if priority > MaxPriority(name, 0) {
+			return "", errors.New("priority is too high for this name")
+		}
+		stem += "_" + strings.Repeat("9", priority+6) + "_P"
+	case oldPriority != 0 || strings.HasPrefix(original, "!") || decoded != name:
 		stem = "!" + name
-	}
-	if stem == original {
-		return original, nil
 	}
 	if err := validateNameLimit(stem, 255); err != nil {
 		return "", err
@@ -413,6 +422,9 @@ func (w *Workspace) Apply(ctx context.Context, changes []Change) error {
 	finish := func() error { return w.saveTags(tags) }
 	if len(removals) > 0 {
 		finish = nil
+	}
+	if err := gamerun.Check(); err != nil {
+		return err
 	}
 	if err := w.applyMoves(ctx, moves, finish); err != nil {
 		return err

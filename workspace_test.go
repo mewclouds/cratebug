@@ -1,13 +1,71 @@
 package main
 
 import (
+	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"cratebug-viva/internal/workspace"
+
 	vapp "github.com/vivaui/viva/app"
 )
+
+func TestWorkspaceTaskLeavesEarlierDestinationUntouchedOnCollision(t *testing.T) {
+	isolateSettings(t)
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "Other"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	source := filepath.Join(t.TempDir(), "Example.pak")
+	if err := os.WriteFile(source, []byte("source"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	bundles, err := workspace.PrepareInstall(ctx, []string{source})
+	if err != nil {
+		t.Fatal(err)
+	}
+	collision := filepath.Join(root, "Other", "Example.pak")
+	if err := os.WriteFile(collision, []byte("existing"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = runWorkspaceTask(ctx, &workspaceTask{library: root, installGroups: []workspace.InstallGroup{
+		{Bundles: bundles}, {Folder: "Other", Bundles: bundles},
+	}})
+	if err == nil {
+		t.Fatal("install accepted a collision")
+	}
+	if _, err := os.Stat(filepath.Join(root, "Example.pak")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("install left a file in the first destination: %v", err)
+	}
+	if data, err := os.ReadFile(collision); err != nil || string(data) != "existing" {
+		t.Fatalf("install changed the existing file: %v", err)
+	}
+}
+
+func TestFolderHeadingCreatesInsideSelectedFolder(t *testing.T) {
+	e := newE2E(t)
+	root := e.t.TempDir()
+	parent := filepath.Join(root, "Parent")
+	e.check(os.Mkdir(parent, 0o700))
+	e.browse(root)
+	e.ready()
+	e.click("Parent")
+	e.click("New folder")
+	e.expect("text", "Create in Parent")
+	e.input("Folder name", "Child")
+	e.click("Apply")
+	e.ready()
+	e.expect("exists", "Child")
+	info, err := os.Stat(filepath.Join(parent, "Child"))
+	if err != nil || !info.IsDir() {
+		t.Fatalf("expected Child inside Parent: %v", err)
+	}
+}
 
 func TestWorkspaceWithPakvals(t *testing.T) {
 	fixtures := os.Getenv("PAKVALS_FIXTURES")

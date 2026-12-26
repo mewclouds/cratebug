@@ -21,9 +21,14 @@ type Progress struct {
 }
 
 func supportedDownloadFile(name string) bool {
-	switch strings.ToLower(filepath.Ext(name)) {
-	case ".zip", ".pak", ".utoc", ".ucas":
-		return true
+	lower := strings.ToLower(name)
+	for _, extension := range []string{
+		".zip", ".rar", ".7z", ".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2",
+		".tar.xz", ".txz", ".tar.zst", ".tzst", ".pak", ".utoc", ".ucas",
+	} {
+		if strings.HasSuffix(lower, extension) {
+			return true
+		}
 	}
 	return false
 }

@@ -13,15 +13,9 @@ import (
 	"github.com/vivaui/viva/ui"
 )
 
-type installGroup struct {
-	destination string
-	bundles     []workspace.Bundle
-}
-
 type workspaceTask struct {
 	sources       []string
-	installs      []workspace.Bundle
-	installGroups []installGroup
+	installGroups []workspace.InstallGroup
 	changes       []workspace.Change
 	folder        *workspace.FolderChange
 	destination   string
@@ -53,13 +47,7 @@ func runWorkspaceTask(ctx context.Context, task *workspaceTask) (bundles []works
 	case task.folder != nil:
 		err = folder.ChangeFolder(ctx, *task.folder)
 	case task.installGroups != nil:
-		for _, group := range task.installGroups {
-			if err = folder.Install(ctx, group.destination, group.bundles); err != nil {
-				break
-			}
-		}
-	case task.installs != nil:
-		err = folder.Install(ctx, task.destination, task.installs)
+		err = folder.InstallBatch(ctx, task.installGroups)
 	default:
 		err = folder.Apply(ctx, task.changes)
 	}
@@ -99,7 +87,7 @@ func (f *Folders) relative(id Folder) (string, bool) {
 
 func (a *app) chooseInstall() {
 	paths, err := openModFiles(vapp.OpenFileOptions{Title: "Choose mods to install", AllowMultiple: true,
-		Filters: []vapp.FileFilter{{Name: "Mod files", Pattern: "*.zip;*.pak;*.utoc;*.ucas"}}})
+		Filters: []vapp.FileFilter{{Name: "Mod files", Pattern: "*.zip;*.rar;*.7z;*.tar;*.tar.gz;*.tgz;*.tar.bz2;*.tbz2;*.tar.xz;*.txz;*.tar.zst;*.tzst;*.pak;*.utoc;*.ucas"}}})
 	if errors.Is(err, vapp.ErrCanceled) {
 		return
 	}
@@ -210,30 +198,29 @@ func (op *operation) folderIDForRelative(relative string) Folder {
 }
 
 func (a *app) startWorkspaceOperation(op *operation) {
-	if detectGameRunning() {
-		op.Phase, op.Failure = phaseFinished, "Close Marvel Rivals before changing mods."
-		return
-	}
 	if !a.canEdit() {
 		op.Phase, op.Failure = phaseFinished, "The library is unavailable or locked."
 		return
 	}
 	if op.Installs != nil {
 		if len(op.installAssignments) > 0 {
-			var groups []installGroup
+			var groups []workspace.InstallGroup
 			positions := map[string]int{}
 			for _, assignment := range op.installAssignments {
 				position, exists := positions[assignment.Folder]
 				if !exists {
 					position = len(groups)
 					positions[assignment.Folder] = position
-					groups = append(groups, installGroup{destination: assignment.Folder})
+					groups = append(groups, workspace.InstallGroup{Folder: assignment.Folder})
 				}
-				groups[position].bundles = append(groups[position].bundles, assignment.Bundle)
+				groups[position].Bundles = append(groups[position].Bundles, assignment.Bundle)
 			}
 			a.workTask = &workspaceTask{installGroups: groups, library: a.taskLibrary()}
 		} else {
-			a.workTask = &workspaceTask{installs: op.Installs, destination: op.InstallDestination, library: a.taskLibrary()}
+			a.workTask = &workspaceTask{
+				installGroups: []workspace.InstallGroup{{Folder: op.InstallDestination, Bundles: op.Installs}},
+				library:       a.taskLibrary(),
+			}
 		}
 		return
 	}
@@ -290,7 +277,7 @@ func (a *app) workspaceWork(c ui.C) {
 	}
 	// A Nexus temp file is dead once its prepare failed or its install
 	// attempt finished; the review path above keeps it alive meanwhile.
-	if (task.sources != nil && err != nil) || task.installs != nil || task.installGroups != nil {
+	if (task.sources != nil && err != nil) || task.installGroups != nil {
 		op.cleanupNexus()
 	}
 	if task.sources == nil {

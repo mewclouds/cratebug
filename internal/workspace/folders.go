@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"cratebug-viva/internal/gamerun"
 )
 
 type FolderChange struct {
@@ -21,6 +23,9 @@ type FolderChange struct {
 
 func (w *Workspace) ChangeFolder(ctx context.Context, change FolderChange) error {
 	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := gamerun.Check(); err != nil {
 		return err
 	}
 	parent, err := destination(w.root, change.Parent)

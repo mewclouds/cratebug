@@ -41,6 +41,11 @@ func (a *app) preferenceSwitch(c ui.C, value *bool, label string) bool {
 	return a.toggle(c, value, false, label, label).Changed()
 }
 
+func (a *app) changePreferences(c ui.C, prefs Preferences) {
+	c.After(func() { a.storePreferences(prefs) })
+	c.Canvas().RequestFrame()
+}
+
 func (a *app) fixedValue(c ui.C, text string) {
 	ui.Text(c, text).FontSize(secondarySize).Color(a.p.Subtle)
 }
@@ -80,8 +85,9 @@ func (a *app) safetySettings(c ui.C) {
 			a.fixedValue(c, "Always on")
 		})
 		a.settingRow(c, "Confirmation delay", "Wait 3 seconds before enabling Delete.", func() {
-			if a.preferenceSwitch(c, &a.prefs.ConfirmationDelay, "Confirmation delay") {
-				a.storePreferences()
+			prefs := a.prefs
+			if a.preferenceSwitch(c, &prefs.ConfirmationDelay, "Confirmation delay") {
+				a.changePreferences(c, prefs)
 			}
 		})
 	})
@@ -101,9 +107,7 @@ func (a *app) aboutSettings(c ui.C) {
 		})
 		ui.Row(c).Gap(8).Children(func() {
 			if a.button(c, "Reset preferences").Clicked() {
-				a.prefs = newPreferences(a.systemMotion)
-				a.applyPreferences()
-				a.storePreferences()
+				a.changePreferences(c, newPreferences(a.systemMotion))
 			}
 		})
 	})
@@ -172,10 +176,10 @@ func (a *app) appearanceSettings(c ui.C) {
 						continue
 					}
 					if a.previewChoice(c, style.label(), 252, a.prefs.effectiveStyleAt(nowFunc()) == style, func() { a.stylePreview(c, style) }) {
-						a.prefs.Style = style
-						a.prefs.StylePinned = true
-						a.applyPreferences()
-						a.storePreferences()
+						prefs := a.prefs
+						prefs.Style = style
+						prefs.StylePinned = true
+						a.changePreferences(c, prefs)
 					}
 				}
 			})
@@ -187,9 +191,9 @@ func (a *app) appearanceSettings(c ui.C) {
 					}
 					a.muted(c, pinned)
 					if a.linkButton(c, "Follow seasons").Clicked() {
-						a.prefs.StylePinned = false
-						a.applyPreferences()
-						a.storePreferences()
+						prefs := a.prefs
+						prefs.StylePinned = false
+						a.changePreferences(c, prefs)
 					}
 				})
 			} else if seasonal, active := a.prefs.seasonalNow(nowFunc()); active {
@@ -204,9 +208,9 @@ func (a *app) appearanceSettings(c ui.C) {
 				}{{appearanceSystem, "System"}, {appearanceLight, "Light"}, {appearanceDark, "Dark"}} {
 					dark := option.value == appearanceDark || (option.value == appearanceSystem && vapp.SystemAppearance() != vapp.AppearanceLight)
 					if a.previewChoice(c, option.label, 168, a.prefs.Appearance == option.value, func() { a.themePreview(c, dark) }) {
-						a.prefs.Appearance = option.value
-						a.applyPreferences()
-						a.storePreferences()
+						prefs := a.prefs
+						prefs.Appearance = option.value
+						a.changePreferences(c, prefs)
 					}
 				}
 			})
@@ -227,9 +231,9 @@ func (a *app) appearanceSettings(c ui.C) {
 						ui.Text(c, label).Weight(gfx.WeightMedium)
 					}).Clicked()
 					if clicked {
-						a.prefs.Accent = accent
-						a.applyPreferences()
-						a.storePreferences()
+						prefs := a.prefs
+						prefs.Accent = accent
+						a.changePreferences(c, prefs)
 					}
 				}
 			})
@@ -242,26 +246,27 @@ func (a *app) appearanceSettings(c ui.C) {
 						label = "Compact"
 					}
 					if a.previewChoice(c, label, 252, a.prefs.Compact == compact, func() { a.densityPreview(c, compact) }) {
-						a.prefs.Compact = compact
-						a.storePreferences()
+						prefs := a.prefs
+						prefs.Compact = compact
+						a.changePreferences(c, prefs)
 					}
 				}
 			})
 		})
 		a.settingsCard(c).Children(func() {
 			a.settingRow(c, "Reduce motion", "", func() {
-				if a.preferenceSwitch(c, &a.prefs.ReduceMotion, "Reduce motion") {
-					a.applyPreferences()
-					a.storePreferences()
+				prefs := a.prefs
+				if a.preferenceSwitch(c, &prefs.ReduceMotion, "Reduce motion") {
+					a.changePreferences(c, prefs)
 				}
 			})
 			a.settingRow(c, "Seasonal surprises", "Surprise themes during holidays and seasons.", func() {
-				if a.preferenceSwitch(c, &a.prefs.SeasonalSurprises, "Seasonal surprises") {
-					if !a.prefs.SeasonalSurprises {
-						a.prefs.StylePinned = false
+				prefs := a.prefs
+				if a.preferenceSwitch(c, &prefs.SeasonalSurprises, "Seasonal surprises") {
+					if !prefs.SeasonalSurprises {
+						prefs.StylePinned = false
 					}
-					a.applyPreferences()
-					a.storePreferences()
+					a.changePreferences(c, prefs)
 				}
 			})
 		})

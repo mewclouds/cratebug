@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"cratebug-viva/icons"
+	"cratebug-viva/internal/gamerun"
 	"cratebug-viva/internal/workspace"
 
 	"github.com/vivaui/viva/gfx"
@@ -49,7 +50,7 @@ func (a *app) folderRows(c ui.C) {
 			add := ui.Row(c).Size(24, 24).Shrink(0).Center().Radius(a.p.ControlRadius).Hit(ui.ID(c), "New folder").Tooltip("New folder")
 			a.interactive(add, a.p.Surface, a.p.SurfaceHover)
 			if add.Children(func() { ui.Icon(c, icons.Plus).Size(iconSize, iconSize).Color(a.p.MutedForeground) }).Clicked() {
-				a.openFolderEditor(folderNew, Root, Root, false)
+				a.openFolderEditor(folderNew, a.installFolder(), Root, false)
 			}
 		}
 	})
@@ -214,8 +215,8 @@ func (a *app) openFolderEditor(action folderAction, folder, destination Folder, 
 }
 
 func (a *app) submitFolder(editor *folderEditor) {
-	if detectGameRunning() {
-		editor.Error = "Close Marvel Rivals before changing mods."
+	if err := gamerun.Check(); err != nil {
+		editor.Error = err.Error()
 		return
 	}
 	if !a.canEdit() {
@@ -230,6 +231,7 @@ func (a *app) submitFolder(editor *folderEditor) {
 	change := workspace.FolderChange{From: from, Parent: parent, Name: editor.Name, Delete: editor.Action == folderDelete}
 	if editor.Action == folderNew {
 		change.From = ""
+		a.expanded[editor.Destination] = true
 	}
 	a.workTask = &workspaceTask{folder: &change, library: a.taskLibrary()}
 	a.folderEdit = nil
@@ -247,6 +249,9 @@ func (a *app) folderDialog(c ui.C) {
 	}
 	ui.Modal(c, &editor.open, editor.Action.title(), ui.ModalSpec{Width: 440}, func() {
 		ui.Column(c).Gap(16).Children(func() {
+			if editor.Action == folderNew {
+				a.muted(c, "Create in "+a.folders.displayPath(editor.Destination))
+			}
 			if editor.Action == folderMove {
 				ui.Text(c, a.folders.displayPath(editor.Folder))
 				var ids []Folder

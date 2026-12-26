@@ -1,6 +1,8 @@
-package main
+package gamerun
 
 import (
+	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 )
@@ -31,6 +33,17 @@ func isWineLoader(path string) bool {
 	}
 }
 
-// detectGameRunning reports whether Marvel Rivals is currently running.
-// Tests replace it via TestMain.
-var detectGameRunning = platformGameRunning
+// Running reports whether Marvel Rivals is running. Tests replace it to
+// exercise library operations without inspecting the user's processes.
+var Running = platformGameRunning
+
+func Check() error {
+	running, err := Running()
+	if err != nil {
+		return fmt.Errorf("Could not check whether Marvel Rivals is running: %w", err)
+	}
+	if running {
+		return errors.New("Close Marvel Rivals before changing mods.")
+	}
+	return nil
+}

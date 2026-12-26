@@ -1,9 +1,10 @@
 //go:build linux
 
-package main
+package gamerun
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,26 +13,33 @@ import (
 // 15-character truncated process name assigned by Wine to marvel-win64-shipping.exe.
 const wineTruncatedComm = "marvel-win64-sh"
 
-func platformGameRunning() bool {
+func platformGameRunning() (bool, error) {
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
-		return false
+		return false, err
 	}
 	for _, entry := range entries {
 		if !entry.IsDir() || !isNumericPID(entry.Name()) {
 			continue
 		}
 		pidDir := filepath.Join("/proc", entry.Name())
-		cmdlineBytes, err := os.ReadFile(filepath.Join(pidDir, "cmdline"))
-		if err != nil {
+		commBytes, err := os.ReadFile(filepath.Join(pidDir, "comm"))
+		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
-		commBytes, _ := os.ReadFile(filepath.Join(pidDir, "comm"))
-		if isMarvelRivalsLinuxProcess(strings.TrimSpace(string(commBytes)), cmdlineBytes) {
-			return true
+		if err != nil {
+			return false, err
+		}
+		comm := strings.TrimSpace(string(commBytes))
+		cmdlineBytes, err := os.ReadFile(filepath.Join(pidDir, "cmdline"))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return false, err
+		}
+		if isMarvelRivalsLinuxProcess(comm, cmdlineBytes) {
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
 }
 
 func isNumericPID(name string) bool {
