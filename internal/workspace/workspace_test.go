@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -21,6 +22,7 @@ import (
 
 func TestMain(m *testing.M) {
 	gamerun.Running = func() (bool, error) { return false, nil }
+	RecycleBin = nil
 	os.Exit(m.Run())
 }
 
@@ -81,6 +83,28 @@ func TestToggleAndTagKeepPriorityZeroFilenames(t *testing.T) {
 	}
 }
 
+func TestCopyMoveRetainsFileRevision(t *testing.T) {
+	w, root, _ := openWorkspace(t)
+	const from, to = "Cape.pak", "Cape.pak_crateoff"
+	source := filepath.Join(root, from)
+	writeTestFile(t, source, "cape")
+	if err := os.Chtimes(source, time.Time{}, time.Unix(1720000000, 0)); err != nil {
+		t.Fatal(err)
+	}
+	before := scanNames(t, root)
+	info, err := os.Stat(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.copyMove(move{from, to}, info); err != nil {
+		t.Fatal(err)
+	}
+	after := scanNames(t, root)
+	if len(after.Entries) != 1 || after.Entries[0].Revision != before.WithEnabled(0, false).Entries[0].Revision {
+		t.Fatal("the copy changed the revision beyond the planned rename")
+	}
+}
+
 func TestInstallBatchRollsBackAllDestinations(t *testing.T) {
 	w, root, _ := openWorkspace(t)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -113,6 +137,98 @@ func TestInstallBatchRollsBackAllDestinations(t *testing.T) {
 		if err != nil || string(data) != "mod" {
 			t.Fatalf("wrong installed content in %s: %q, %v", target, data, err)
 		}
+	}
+}
+
+func TestReplaceInstallKeepsOldBundleOnRollback(t *testing.T) {
+	w, root, _ := openWorkspace(t)
+	folder := filepath.Join(root, "Other")
+	if err := os.Mkdir(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	oldPak := filepath.Join(root, "Example_9999999_P.pak_crateoff")
+	oldToc := filepath.Join(root, "Example_9999999_P.utoc")
+	oldCas := filepath.Join(root, "Example_9999999_P.ucas")
+	for _, path := range []string{oldPak, oldToc, oldCas} {
+		writeTestFile(t, path, "old")
+	}
+	previous := scanNames(t, root).Entries[0]
+	source := filepath.Join(t.TempDir(), "Example.pak")
+	writeTestFile(t, source, "new")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	bundles, err := PrepareInstall(ctx, []string{source})
+	if err != nil {
+		t.Fatal(err)
+	}
+	groups := []InstallGroup{
+		{Bundles: []Bundle{bundles[0].Replacing(previous)}},
+		{Folder: "Other", Bundles: bundles},
+	}
+	if err := w.InstallBatch(cancelAfterPublish{ctx, filepath.Join(folder, "Example.pak"), cancel}, groups); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected cancellation, got %v", err)
+	}
+	for _, path := range []string{oldPak, oldToc, oldCas} {
+		if data, err := os.ReadFile(path); err != nil || string(data) != "old" {
+			t.Fatalf("rollback lost %s: %v", path, err)
+		}
+	}
+	if err := w.InstallBatch(context.Background(), groups); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(oldPak); err != nil || string(data) != "new" {
+		t.Fatalf("replacement failed to retain the disabled filename: %v", err)
+	}
+	for _, path := range []string{oldToc, oldCas} {
+		if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("replacement left an old sidecar: %s: %v", path, err)
+		}
+	}
+	if data, err := os.ReadFile(source); err != nil || string(data) != "new" {
+		t.Fatalf("replacement changed install source: %v", err)
+	}
+}
+
+func TestRecycleBinReceivesOnlyReviewedItems(t *testing.T) {
+	w, root, config := openWorkspace(t)
+	ctx := context.Background()
+	previous := RecycleBin
+	t.Cleanup(func() { RecycleBin = previous })
+	destination := t.TempDir()
+	var sent []string
+	RecycleBin = func(paths []string) error {
+		sent = append(sent, paths...)
+		for _, path := range paths {
+			if err := os.Rename(path, filepath.Join(destination, filepath.Base(path))); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	keep := filepath.Join(root, "Keep.pak")
+	remove := filepath.Join(root, "Mod.pak")
+	folder := filepath.Join(root, "Folder")
+	writeTestFile(t, keep, "keep")
+	writeTestFile(t, remove, "remove")
+	if err := os.Mkdir(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(folder, "notes.txt"), "notes")
+	entry := scanNames(t, root).Entries[1]
+	if err := w.Apply(ctx, []Change{{Before: entry, Name: entry.Name, Delete: true}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.ChangeFolder(ctx, FolderChange{From: "Folder", Delete: true}); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(sent, []string{remove, folder}) {
+		t.Fatalf("recycle targets = %v", sent)
+	}
+	if _, err := os.Stat(keep); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(config, recoveryDir)); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("recycle path created a private backup: %v", err)
 	}
 }
 

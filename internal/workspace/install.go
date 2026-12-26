@@ -10,10 +10,12 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
 	"cratebug-viva/internal/gamerun"
+	"cratebug-viva/internal/library"
 	"cratebug-viva/internal/modtype"
 	"cratebug-viva/internal/pakbridge"
 
@@ -42,6 +44,73 @@ type Bundle struct {
 	SkinName string
 	Category string
 	sources  []sourceFile
+	replace  *library.Entry
+}
+
+// Renamed changes only the destination names, keeping archive members and
+// loose source paths intact.
+func (b Bundle) Renamed(name string) (Bundle, error) {
+	_, priority := NamePriority(b.Name)
+	stem, err := newStem(b.Name, strings.TrimSpace(name), priority)
+	if err != nil || stem == b.Name {
+		return b, err
+	}
+	b = b.withDestination(stem, "")
+	for _, name := range b.Files {
+		if err := validateNameLimit(name, 255); err != nil {
+			return b, err
+		}
+	}
+	return b, nil
+}
+
+func (b Bundle) withDestination(stem, primarySuffix string) Bundle {
+	b.Name = stem
+	b.Files = slices.Clone(b.Files)
+	b.sources = slices.Clone(b.sources)
+	rename := func(name string) string {
+		if primarySuffix != "" && primaryExtension(name) {
+			return stem + primarySuffix
+		}
+		return stem + filepath.Ext(name)
+	}
+	for index, name := range b.Files {
+		b.Files[index] = rename(name)
+	}
+	for index, source := range b.sources {
+		b.sources[index].name = rename(source.name)
+	}
+	return b
+}
+
+func (b Bundle) Replacing(previous library.Entry) Bundle {
+	b = b.withDestination(previous.Name, filepath.Ext(previous.Pak))
+	b.replace = &previous
+	return b
+}
+
+func InstallKey(folder, stem string) string {
+	name, _ := NamePriority(stem)
+	return EntryKey(folder, strings.ToLower(name))
+}
+
+func (w *Workspace) installedBundles(ctx context.Context) (map[string][]library.Entry, error) {
+	snapshot, err := library.Discover(ctx, w.root.Name())
+	if err != nil {
+		return nil, err
+	}
+	result := map[string][]library.Entry{}
+	for _, item := range snapshot.Entries {
+		key := InstallKey(item.Folder, item.Name)
+		result[key] = append(result[key], item)
+	}
+	return result, nil
+}
+
+func matchingReplacement(entries []library.Entry, old *library.Entry) bool {
+	return len(entries) == 1 && old != nil && !entries[0].Ambiguous && !entries[0].Orphaned &&
+		EntryKey(entries[0].Folder, entries[0].Name) == EntryKey(old.Folder, old.Name) &&
+		entries[0].Revision == old.Revision && slices.Equal(entries[0].Files, old.Files)
 }
 
 func PrepareInstall(ctx context.Context, paths []string) ([]Bundle, error) {
@@ -226,43 +295,63 @@ func (w *Workspace) InstallBatch(ctx context.Context, groups []InstallGroup) (er
 		target string
 	}
 	var files []installFile
-	occupied := map[string]map[string]bool{}
+	existing, err := w.installedBundles(ctx)
+	if err != nil {
+		return err
+	}
+	planned := map[string]bool{}
+	replaced := map[string]*library.Entry{}
+	var previousFiles []string
 	for _, group := range groups {
 		folder, err := destination(w.root, group.Folder)
 		if err != nil {
 			return err
 		}
-		folderKey := EntryKey(folder, "")
-		names := occupied[folderKey]
-		if names == nil {
-			existing, err := fs.ReadDir(w.root.FS(), filepath.ToSlash(folder))
-			if err != nil {
-				return err
-			}
-			names = map[string]bool{}
-			for _, file := range existing {
-				if bundleExtension(file.Name()) {
-					names[bundleStem(file.Name())] = true
-				}
-			}
-			occupied[folderKey] = names
-		}
 		for _, bundle := range group.Bundles {
 			if bundle.Incomplete || len(bundle.sources) == 0 {
 				return fmt.Errorf("%q is missing files", bundle.Name)
 			}
-			key := strings.ToLower(bundle.Name)
-			if names[key] {
+			key := InstallKey(folder, bundle.Name)
+			switch {
+			case planned[key]:
+				return fmt.Errorf("multiple selected mods target %q", bundle.Name)
+			case bundle.replace != nil:
+				if !matchingReplacement(existing[key], bundle.replace) {
+					return fmt.Errorf("the mod to replace changed: %q. Review the install again", bundle.Name)
+				}
+				replaced[key] = bundle.replace
+				for _, path := range existing[key][0].Files {
+					relative, err := filepath.Rel(w.root.Name(), path)
+					if err != nil {
+						return err
+					}
+					previousFiles = append(previousFiles, relative)
+				}
+			case len(existing[key]) != 0:
 				return fmt.Errorf("a mod named %q already exists in this folder", bundle.Name)
 			}
-			names[key] = true
+			planned[key] = true
 			for _, source := range bundle.sources {
+				if err := validateNameLimit(source.name, 255); err != nil {
+					return err
+				}
 				files = append(files, installFile{source, filepath.Join(folder, source.name)})
 			}
 		}
 	}
 	if len(files) == 0 {
 		return nil
+	}
+	for _, previous := range previousFiles {
+		info, err := w.root.Lstat(previous)
+		if err != nil {
+			return err
+		}
+		for _, file := range files {
+			if os.SameFile(info, file.source.info) {
+				return fmt.Errorf("cannot replace %q because it is also an install source", previous)
+			}
+		}
 	}
 	if err := w.rootStorage(); err != nil {
 		return err
@@ -271,7 +360,16 @@ func (w *Workspace) InstallBatch(ctx context.Context, groups []InstallGroup) (er
 	if err := w.root.Mkdir(stage, 0o700); err != nil {
 		return err
 	}
+	var parked []move
 	defer func() {
+		if err != nil {
+			for _, file := range parked {
+				if _, statErr := w.root.Lstat(file.to); !errors.Is(statErr, fs.ErrNotExist) {
+					err = errors.Join(err, fmt.Errorf("original files may still be in %q", filepath.Join(w.root.Name(), stage)))
+					return
+				}
+			}
+		}
 		err = errors.Join(err, w.root.RemoveAll(stage))
 		_ = w.root.Remove(privateDir) // succeeds only when tags and recovery are elsewhere
 	}()
@@ -289,7 +387,22 @@ func (w *Workspace) InstallBatch(ctx context.Context, groups []InstallGroup) (er
 	if err := gamerun.Check(); err != nil {
 		return err
 	}
-	return w.applyMoves(ctx, moves, nil)
+	if len(replaced) == 0 {
+		return w.applyMoves(ctx, moves, nil)
+	}
+	existing, err = w.installedBundles(ctx)
+	if err != nil {
+		return err
+	}
+	for key, old := range replaced {
+		if !matchingReplacement(existing[key], old) {
+			return fmt.Errorf("the mod to replace changed: %q. Review the install again", old.Name)
+		}
+	}
+	for index, file := range previousFiles {
+		parked = append(parked, move{file, filepath.Join(stage, "previous-"+strconv.Itoa(index))})
+	}
+	return w.applyMoves(ctx, parked, func() error { return w.applyMoves(ctx, moves, nil) })
 }
 
 func (w *Workspace) stageFile(ctx context.Context, source sourceFile, staged string) (err error) {

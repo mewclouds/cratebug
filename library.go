@@ -127,6 +127,9 @@ func (a *app) activeFilterCount() int {
 	if a.category != 0 {
 		count++
 	}
+	if a.tag != "" {
+		count++
+	}
 	return count
 }
 
@@ -183,13 +186,7 @@ func (a *app) libraryView(c ui.C) {
 	}
 	showCategory, showSize := listWidth >= categoryMin, listWidth >= 500
 
-	column := ui.Column(c).Grow(1).Shrink(1).DropFiles(&a.drop)
-	if a.canEdit() && a.drop.Over() {
-		column.Background(p.ListActive)
-	}
-	if _, paths := a.drop.Dropped(); len(paths) > 0 && a.canEdit() {
-		a.prepareInstall(paths)
-	}
+	column := ui.Column(c).Grow(1).Shrink(1)
 	column.Children(func() {
 		ui.Column(c).PadX(pageInset).PadTop(26).PadBottom(12).Gap(16).Children(func() {
 			ui.Row(c).Justify(ui.Between).Items(ui.Center).Gap(16).Children(func() {
@@ -207,8 +204,8 @@ func (a *app) libraryView(c ui.C) {
 			a.toolbar(c, conflicts, available)
 			if filters := a.activeFilterLabel(); filters != "" {
 				ui.Row(c).Items(ui.Center).Gap(8).Children(func() {
-					a.muted(c, filters)
-					if a.linkButton(c, "Clear filters").Clicked() {
+					a.muted(c, filters).Shrink(1).Ellipsis()
+					if a.iconButton(c.Key("clear-filters"), icons.X, "Clear filters").Size(24, 24).Clicked() {
 						a.clearFilters()
 					}
 				})
@@ -330,6 +327,9 @@ func (a *app) activeFilterLabel() string {
 	if a.category != 0 {
 		parts = append(parts, categoryFilters[a.category])
 	}
+	if a.tag != "" {
+		parts = append(parts, a.tag)
+	}
 	return strings.Join(parts, " · ")
 }
 
@@ -337,7 +337,7 @@ func (a *app) toolbar(c ui.C, conflicts, available bool) {
 	p := &a.p
 	controls := a.controlHeight()
 	searching := a.query != ""
-	ui.Row(c).Items(ui.Center).Gap(8).Children(func() {
+	ui.Row(c).PadRight(toolbarTrailingInset).Items(ui.Center).Gap(8).Children(func() {
 		if !conflicts {
 			counts := [3]int{}
 			for i := range a.mods {
@@ -386,6 +386,9 @@ func (a *app) toolbar(c ui.C, conflicts, available bool) {
 		if a.category != 0 {
 			filterCount++
 		}
+		if a.tag != "" {
+			filterCount++
+		}
 		label := "Filter mods"
 		if filterCount > 0 {
 			label = fmt.Sprintf("Filter mods, %d active", filterCount)
@@ -395,6 +398,20 @@ func (a *app) toolbar(c ui.C, conflicts, available bool) {
 			a.menu.filter = true
 		}
 		ui.Menu(c, filter, &a.menu.filter, func(menu *ui.MenuItems) {
+			menu.Beside()
+			if len(a.tags) != 0 {
+				menu.Sub("Tags", func(tags *ui.MenuItems) {
+					if tags.Item("Any tag").Checked(a.tag == "").Clicked() {
+						a.tag = ""
+					}
+					for _, tag := range a.tags {
+						if tags.Item(tag).Checked(strings.EqualFold(a.tag, tag)).Clicked() {
+							a.tag = tag
+						}
+					}
+				})
+				menu.Separator()
+			}
 			menu.Label("Status")
 			for _, value := range stateFilters {
 				if menu.Item(value.label()).Checked(value == a.stateFilter).Clicked() {
@@ -402,12 +419,13 @@ func (a *app) toolbar(c ui.C, conflicts, available bool) {
 				}
 			}
 			menu.Separator()
-			menu.Label("Category")
-			for index, name := range categoryFilters {
-				if menu.Item(name).Checked(index == a.category).Clicked() {
-					a.category = index
+			menu.Sub("Category", func(categories *ui.MenuItems) {
+				for index, name := range categoryFilters {
+					if categories.Item(name).Checked(index == a.category).Clicked() {
+						a.category = index
+					}
 				}
-			}
+			})
 			if filterCount > 0 {
 				menu.Separator()
 				if menu.Item("Clear filters").Clicked() {
@@ -421,6 +439,7 @@ func (a *app) toolbar(c ui.C, conflicts, available bool) {
 			a.menu.sort = true
 		}
 		ui.Menu(c, sort, &a.menu.sort, func(menu *ui.MenuItems) {
+			menu.Beside()
 			for _, order := range orders {
 				if menu.Item(order.label()).Checked(order == a.order).Clicked() {
 					a.setOrder(order)
@@ -494,7 +513,7 @@ func (a *app) tableHeader(c ui.C, conflicts, showCategory, showSize bool) {
 		}
 	}
 	_, portrait := rowMetrics(a.prefs.Compact)
-	header := ui.Row(c).Height(34).Shrink(0).MarginBottom(2).PadX(rowPadding).Gap(rowGap).Items(ui.Center).Radius(p.ControlRadius)
+	header := ui.Row(c).Height(34).Shrink(0).MarginBottom(2).PadLeft(rowPadding).PadRight(rowTrailingInset).Gap(rowGap).Items(ui.Center).Radius(p.ControlRadius)
 	if selecting {
 		header.Background(p.Surface)
 	}
@@ -584,11 +603,14 @@ func (a *app) bulkActions(c ui.C) {
 	})
 }
 
-func (a *app) rowMenu(menu *ui.MenuItems, item *Mod) {
+func (a *app) rowMenu(c ui.C, menu *ui.MenuItems, item *Mod) {
 	id := item.ID
 	viewFiles := func() {
 		if menu.Item("View files").Clicked() {
 			a.showFiles(id)
+		}
+		if files := a.entries[id].Files; len(files) != 0 && menu.Item("Show in File Explorer").Icon(icons.FolderOpen).Clicked() {
+			a.showInExplorer(c, files[0])
 		}
 	}
 	if !a.canEdit() || item.Orphaned {
@@ -600,11 +622,12 @@ func (a *app) rowMenu(menu *ui.MenuItems, item *Mod) {
 	}
 	edit := func() { a.openOperation(operationRequest{Kind: requestEdit, IDs: []int{id}}) }
 	organizeDisabled := item.Incomplete || item.Ambiguous
-	if menu.Item("Enable mod…").Disabled(item.Ambiguous).Clicked() {
-		batch(batchEnable)
+	label, action := "Enable mod…", batchEnable
+	if item.Enabled {
+		label, action = "Disable mod…", batchDisable
 	}
-	if menu.Item("Disable mod…").Disabled(item.Ambiguous).Clicked() {
-		batch(batchDisable)
+	if menu.Item(label).Disabled(item.Ambiguous).Clicked() {
+		batch(action)
 	}
 	menu.Separator()
 	if menu.Item("Rename…").Disabled(organizeDisabled).Clicked() {
@@ -638,7 +661,7 @@ func (a *app) row(row ui.ListRow, item *Mod, conflicts, showCategory, showSize b
 		subtitle += "  ·  " + a.folders.displayPath(item.Folder)
 	}
 
-	element := row.Element.Height(height).PadX(rowPadding).Gap(rowGap).Items(ui.Center).Radius(p.ControlRadius)
+	element := row.Element.Height(height).PadLeft(rowPadding).PadRight(rowTrailingInset).Gap(rowGap).Items(ui.Center).Radius(p.ControlRadius)
 	if item.Encrypted {
 		element.Tooltip("Encrypted mod")
 	}
@@ -701,11 +724,21 @@ func (a *app) row(row ui.ListRow, item *Mod, conflicts, showCategory, showSize b
 			ui.Text(c, item.Size).Width(sizeWidth).Shrink(0).TextEnd().FontSize(secondarySize).Color(p.Subtle)
 		}
 		ui.Row(c).Width(stateWidth).Shrink(0).Justify(ui.Center).Children(func() {
-			color := p.Subtle
+			label := "Enable " + name
 			if item.Enabled {
-				color = p.MutedForeground
+				label = "Disable " + name
 			}
-			ui.Text(c, item.stateLabel()).FontSize(secondarySize).Color(color)
+			enabled := item.Enabled
+			_, onDisk := a.entries[id]
+			disabled := !onDisk || item.Ambiguous || item.Orphaned || a.op != nil
+			dimmed := disabled || !a.canEdit()
+			if a.togglingMod() && a.mods[a.workTask.toggle.index].ID != id {
+				dimmed = disabled
+			}
+			if a.toggle(c.Key("enabled"), &enabled, dimmed, label, label).Disabled(disabled || !a.canEdit()).Changed() {
+				a.toggleMod(item, enabled)
+				c.Canvas().RequestFrame()
+			}
 		})
 		more := a.iconButton(c, icons.Ellipsis, "Actions for "+name)
 		if !active && !(a.menu.row && a.menu.rowFor == id) {
@@ -715,13 +748,16 @@ func (a *app) row(row ui.ListRow, item *Mod, conflicts, showCategory, showSize b
 			a.menu.row, a.menu.rowFor = true, id
 		}
 		if a.menu.rowFor == id {
-			ui.Menu(c, more, &a.menu.row, func(menu *ui.MenuItems) { a.rowMenu(menu, item) })
+			ui.Menu(c, more, &a.menu.row, func(menu *ui.MenuItems) {
+				menu.Beside()
+				a.rowMenu(c, menu, item)
+			})
 		}
 	})
 	if element.Clicked() {
 		a.selectMod(id, element.ClickModifiers())
 	}
-	ui.ContextMenu(c, element, func(menu *ui.MenuItems) { a.rowMenu(menu, item) })
+	ui.ContextMenu(c, element, func(menu *ui.MenuItems) { a.rowMenu(c, menu, item) })
 }
 
 func (a *app) emptyLibrary(c ui.C) {

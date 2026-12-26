@@ -31,6 +31,7 @@ func TestMain(m *testing.M) {
 	systemReduceMotion = func() bool { return false }
 	nowFunc = func() time.Time { return time.Date(2026, 7, 1, 12, 0, 0, 0, time.Local) }
 	gamerun.Running = func() (bool, error) { return false, nil }
+	workspace.RecycleBin = nil
 	resetUpdateStubs()
 	os.Exit(m.Run())
 }
@@ -1272,7 +1273,7 @@ func TestInstallReviewRetargetsDestination(t *testing.T) {
 	if err := driver.Paint(); err != nil {
 		t.Fatal(err)
 	}
-	if !shows(driver, "Destination folder") {
+	if !hasControl(driver, "Destination folder") {
 		t.Fatalf("install review has no destination choice; labels: %v", driver.Snapshot().Labels)
 	}
 

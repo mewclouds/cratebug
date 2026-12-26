@@ -44,15 +44,6 @@ func CachedCharacterTable(cachePath string) (CharacterTable, bool) {
 	return table, true
 }
 
-// RefreshCharacterTable fetches the current table and saves it to the cache.
-func RefreshCharacterTable(ctx context.Context, cachePath string) error {
-	table, err := fetchCharacterTable(ctx, characterSource)
-	if err != nil {
-		return err
-	}
-	return saveCharacterTable(cachePath, table)
-}
-
 // LoadCharacterTable refreshes the cache weekly. On failure it returns any usable data with the error.
 func LoadCharacterTable(ctx context.Context, cachePath string) (CharacterTable, error) {
 	return loadCharacterTable(ctx, cachePath, characterSource)

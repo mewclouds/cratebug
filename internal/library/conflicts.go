@@ -68,19 +68,19 @@ func normalizedPaths(listing []string) []string {
 // findConflicts marks per-entry shared-path counts and builds conflict
 // groups. It also counts enabled entries whose listings are incomplete
 // (unavailable) instead of silently omitting them from comparisons.
-func findConflicts(entries []Entry, listings [][]string) ([]ConflictGroup, int) {
-	normalized := make([][]string, len(entries))
+func findConflicts(entries []Entry) ([]ConflictGroup, int) {
 	index := map[string][]int{}
 	unavailable := 0
 	for entryIndex := range entries {
+		entries[entryIndex].ConflictCount = 0
+		entries[entryIndex].SharedAsset = ""
 		if !entries[entryIndex].Enabled {
 			continue
 		}
 		if !entries[entryIndex].PathsComplete {
 			unavailable++
 		}
-		normalized[entryIndex] = normalizedPaths(listings[entryIndex])
-		for _, path := range normalized[entryIndex] {
+		for _, path := range entries[entryIndex].assetPaths {
 			index[path] = append(index[path], entryIndex)
 		}
 	}

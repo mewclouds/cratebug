@@ -1,6 +1,6 @@
 // Package workspace performs reviewed file operations inside a mod library.
-// Tags and removed files are kept in Cratebug's config directory, outside the
-// library; a staging folder inside the library is used only during installs.
+// Tags live under Cratebug's config directory. A private folder inside the
+// library holds files during installs.
 package workspace
 
 import (
@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf16"
 
@@ -28,17 +29,15 @@ const (
 	recoveryDir = "recovered"
 )
 
-// Workspace confines every change to one library root. A second root over
-// the config directory holds tags and removed files.
+// Workspace confines library changes to one root. A second root holds tags
+// and recovery copies on platforms without a Recycle Bin.
 type Workspace struct {
 	root      *os.Root
 	storage   *os.Root
 	tagPrefix string
 }
 
-// OpenLibrary edits the user's library. Tags and removed bundles are kept in
-// configDir, outside the library, and a removed bundle is copied before its
-// original files are deleted.
+// OpenLibrary opens the selected library and its separate config directory.
 func OpenLibrary(libraryDir, configDir string) (*Workspace, error) {
 	if !filepath.IsAbs(libraryDir) || !filepath.IsAbs(configDir) {
 		return nil, errors.New("the library and config directories must be absolute")
@@ -334,13 +333,41 @@ type Change struct {
 type move struct{ from, to string }
 
 func (w *Workspace) Apply(ctx context.Context, changes []Change) error {
-	snapshot, err := library.Discover(ctx, w.root.Name())
+	byKey, err := w.entriesByKey(ctx)
 	if err != nil {
 		return err
+	}
+	return w.apply(ctx, changes, byKey)
+}
+
+// ApplyEach keeps an independently failed mod from blocking other reviewed changes.
+func (w *Workspace) ApplyEach(ctx context.Context, changes []Change) ([]error, error) {
+	byKey, err := w.entriesByKey(ctx)
+	if err != nil {
+		return nil, err
+	}
+	results := make([]error, len(changes))
+	for index, change := range changes {
+		results[index] = w.apply(ctx, []Change{change}, byKey)
+	}
+	return results, nil
+}
+
+func (w *Workspace) entriesByKey(ctx context.Context) (map[string]library.Entry, error) {
+	snapshot, err := library.Discover(ctx, w.root.Name())
+	if err != nil {
+		return nil, err
 	}
 	byKey := make(map[string]library.Entry, len(snapshot.Entries))
 	for _, entry := range snapshot.Entries {
 		byKey[EntryKey(entry.Folder, entry.Name)] = entry
+	}
+	return byKey, nil
+}
+
+func (w *Workspace) apply(ctx context.Context, changes []Change, byKey map[string]library.Entry) error {
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	tags, err := w.Tags()
 	if err != nil {
@@ -350,6 +377,7 @@ func (w *Workspace) Apply(ctx context.Context, changes []Change) error {
 	var removals []move
 	recoveryBase := ""
 	seen := map[string]bool{}
+	tagsChanged := false
 	for _, change := range changes {
 		key := EntryKey(change.Before.Folder, change.Before.Name)
 		current, found := byKey[key]
@@ -366,11 +394,12 @@ func (w *Workspace) Apply(ctx context.Context, changes []Change) error {
 			return err
 		}
 		destKey := EntryKey(folder, stem)
-		if change.Delete {
+		if change.Delete && RecycleBin == nil {
 			if recoveryBase == "" {
 				recoveryBase = filepath.Join(recoveryDir, "removed-"+rand.Text())
 			}
-		} else if destKey != key {
+		}
+		if !change.Delete && destKey != key {
 			if other, exists := byKey[destKey]; exists {
 				return fmt.Errorf("a mod named %q already exists in this folder", other.Name)
 			}
@@ -389,39 +418,49 @@ func (w *Workspace) Apply(ctx context.Context, changes []Change) error {
 		if !change.Delete && structural && (change.Before.Issue != "" || current.Incomplete || current.Issue != "") {
 			return fmt.Errorf("check the files for %q before renaming, moving or changing priority", current.Name)
 		}
+		var revision strings.Builder
 		for _, source := range current.Files {
 			from, err := filepath.Rel(w.root.Name(), source)
 			if err != nil {
 				return err
 			}
-			extension := filepath.Ext(from)
-			name := stem + extension
-			if change.Delete {
-				name = filepath.Base(from)
-			} else if !strings.EqualFold(extension, ".utoc") && !strings.EqualFold(extension, ".ucas") && change.Enabled != current.Enabled {
-				if change.Enabled {
-					name = stem + ".pak"
-				} else {
-					name = stem + ".pak_crateoff"
-				}
+			info, err := w.root.Lstat(from)
+			if err != nil || !info.Mode().IsRegular() {
+				return fmt.Errorf("%q changed since review. Rescan and try again.", change.Before.Name)
 			}
+			fmt.Fprintf(&revision, "%q:%d:%d;", filepath.Base(from), info.Size(), info.ModTime().UnixNano())
+			extension := filepath.Ext(from)
+			name := filepath.Base(from)
 			if change.Delete {
 				removals = append(removals, move{from, filepath.Join(recoveryBase, current.Folder, name)})
 				continue
+			}
+			if stem != current.Name {
+				name = stem + extension
+			}
+			if !strings.EqualFold(extension, ".utoc") && !strings.EqualFold(extension, ".ucas") && change.Enabled != current.Enabled {
+				name = library.PrimaryName(stem, change.Enabled)
 			}
 			to := filepath.Join(folder, name)
 			if from != to {
 				moves = append(moves, move{from, to})
 			}
 		}
-		delete(tags, key)
-		if !change.Delete && change.Tags != "" {
+		if revision.String() != current.Revision {
+			return fmt.Errorf("%q changed since review. Rescan and try again.", change.Before.Name)
+		}
+		if previous, exists := tags[key]; exists && (change.Delete || key != destKey || previous != change.Tags) {
+			delete(tags, key)
+			tagsChanged = true
+		}
+		if !change.Delete && change.Tags != "" && tags[destKey] != change.Tags {
 			tags[destKey] = change.Tags
+			tagsChanged = true
 		}
 	}
-	finish := func() error { return w.saveTags(tags) }
-	if len(removals) > 0 {
-		finish = nil
+	var finish func() error
+	if tagsChanged && len(removals) == 0 {
+		finish = func() error { return w.saveTags(tags) }
 	}
 	if err := gamerun.Check(); err != nil {
 		return err
@@ -430,12 +469,27 @@ func (w *Workspace) Apply(ctx context.Context, changes []Change) error {
 		return err
 	}
 	if len(removals) > 0 {
-		if err := w.recover(ctx, removals); err != nil {
+		if err := w.removeBundles(ctx, removals); err != nil {
 			return err
 		}
-		return w.saveTags(tags)
+		if tagsChanged {
+			if err := w.saveTags(tags); err != nil {
+				return fmt.Errorf("files were removed, but their tags could not be saved: %w", err)
+			}
+		}
 	}
 	return nil
+}
+
+func (w *Workspace) removeBundles(ctx context.Context, removals []move) error {
+	if RecycleBin == nil {
+		return w.recover(ctx, removals)
+	}
+	paths := make([]string, 0, len(removals))
+	for _, file := range removals {
+		paths = append(paths, file.from)
+	}
+	return w.recycle(ctx, paths)
 }
 
 // recover copies every removed file into Cratebug's storage first and only
@@ -586,6 +640,10 @@ func (w *Workspace) copyMove(entry move, info fs.FileInfo) (err error) {
 	err = errors.Join(copyErr, output.Close())
 	if err == nil && written != info.Size() {
 		err = errors.New("the moved copy was incomplete")
+	}
+	if err == nil {
+		// A rename must retain the file revision aside from its name.
+		err = w.root.Chtimes(entry.to, time.Time{}, info.ModTime())
 	}
 	if err != nil {
 		return errors.Join(err, w.root.Remove(entry.to))

@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"cratebug-viva/icons"
@@ -9,6 +10,70 @@ import (
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 )
+
+func overlappingPaths(left, right []string) []string {
+	var shared []string
+	for len(left) > 0 && len(right) > 0 {
+		switch strings.Compare(left[0], right[0]) {
+		case -1:
+			left = left[1:]
+		case 1:
+			right = right[1:]
+		default:
+			shared = append(shared, left[0])
+			left, right = left[1:], right[1:]
+		}
+	}
+	return shared
+}
+
+func (a *app) inspectorConflicts(c ui.C, id int) {
+	expanded := a.conflictDetailsFor == id
+	ui.Column(c.Key("conflict-details")).Gap(8).Children(func() {
+		icon := icons.ChevronRight
+		if expanded {
+			icon = icons.ChevronDown
+		}
+		toggle := ui.Row(c.Key("toggle")).Height(30).Items(ui.Center).Gap(8).PadX(8).Radius(a.p.ControlRadius).
+			HitWith(ui.ID(c), "Conflict details", gfx.HitOptions{Expandable: true, Expanded: expanded})
+		a.interactive(toggle, a.p.SurfaceHover, a.p.SurfaceActive)
+		if toggle.Children(func() {
+			ui.Icon(c, icon).Size(chevronSize, chevronSize).Color(a.p.MutedForeground)
+			a.sectionLabel(c, "Conflict details")
+		}).Clicked() {
+			a.conflictDetailsFor = id
+			if expanded {
+				a.conflictDetailsFor = 0
+			}
+			c.Canvas().RequestFrame()
+		}
+		if !expanded {
+			return
+		}
+		for _, group := range a.conflictGroups {
+			if !slices.Contains(group.mods, id) {
+				continue
+			}
+			for _, otherID := range group.mods {
+				if otherID == id {
+					continue
+				}
+				other := a.findMod(otherID)
+				paths := overlappingPaths(group.shared[id], group.shared[otherID])
+				if other == nil || len(paths) == 0 {
+					continue
+				}
+				a.well(c.KeyInt(otherID)).Gap(4).Pad(10).Children(func() {
+					ui.Wrap(c, other.Name)
+					a.muted(c, fmt.Sprintf("%s · priority %d", a.folders.displayPath(other.Folder), other.Priority)).Ellipsis()
+					for _, path := range paths {
+						ui.Wrap(c, path).FontSize(smallSize).Color(a.p.MutedForeground)
+					}
+				})
+			}
+		}
+	})
+}
 
 func (a *app) fact(c ui.C, label string, value func()) {
 	ui.Row(c.Key(label)).Justify(ui.Between).Items(ui.Center).Gap(16).MinHeight(24).Children(func() {
@@ -66,7 +131,7 @@ func (a *app) inspectorBody(c ui.C, item *Mod) {
 				if more.Clicked() {
 					a.menu.inspector = true
 				}
-				ui.Menu(c, more, &a.menu.inspector, func(menu *ui.MenuItems) { a.rowMenu(menu, item) })
+				ui.Menu(c, more, &a.menu.inspector, func(menu *ui.MenuItems) { a.rowMenu(c, menu, item) })
 			})
 		})
 		if len(warnings) > 0 {
@@ -95,13 +160,13 @@ func (a *app) inspectorBody(c ui.C, item *Mod) {
 			a.factText(c, "Category", item.Category)
 			a.factText(c, "Folder", a.folders.displayPath(item.Folder))
 			a.factText(c, "Size", item.Size)
-			if item.Conflict {
-				a.factText(c, "Shared file", a.entries[item.ID].SharedAsset)
-			}
 			if item.Encrypted {
 				a.factText(c, "Encryption", "Encrypted")
 			}
 		})
+		if item.Conflict {
+			a.inspectorConflicts(c, id)
+		}
 		if a.chromeEditable() && !item.Orphaned {
 			ui.Column(c).Gap(6).Children(func() {
 				ui.Row(c).Items(ui.Center).Justify(ui.Between).Gap(8).Children(func() {

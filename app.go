@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	_ "embed"
 	"fmt"
 	"log"
@@ -12,11 +13,11 @@ import (
 	"time"
 
 	"cratebug-viva/icons"
+	"cratebug-viva/internal/gamedetect"
 	"cratebug-viva/internal/library"
 	"cratebug-viva/internal/nexus"
 	"cratebug-viva/internal/secret"
 	"cratebug-viva/internal/urlscheme"
-	"cratebug-viva/internal/workspace"
 
 	vapp "github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/app/iconpng"
@@ -58,13 +59,13 @@ const (
 )
 
 type libraryLocation struct {
-	Path          string
-	Status        libraryStatus
-	Failure       string
-	Rejected      int
-	SaveError     string
-	CharacterNote string
-	Unchecked     int
+	Path           string
+	Status         libraryStatus
+	Failure        string
+	Rejected       int
+	SaveError      string
+	InspectionNote string
+	Unchecked      int
 }
 
 func (l *libraryLocation) loading() bool { return l.Status == statusLoading }
@@ -79,8 +80,8 @@ func (l *libraryLocation) notices() []string {
 		if l.Rejected > 0 {
 			notices = append(notices, "Skipped "+plural(l.Rejected, "file", "files")+".")
 		}
-		if l.CharacterNote != "" {
-			notices = append(notices, l.CharacterNote)
+		if l.InspectionNote != "" {
+			notices = append(notices, l.InspectionNote)
 		}
 	}
 	return notices
@@ -99,6 +100,8 @@ type app struct {
 	category    int
 	order       Order
 	query       string
+	tag         string
+	tags        []string
 
 	mods                []Mod
 	conflictGroups      []conflictGroup
@@ -132,27 +135,38 @@ type app struct {
 	focus          string
 	systemMotion   bool
 
-	settingsTab   int
-	op            *operation
-	folderEdit    *folderEditor
-	filesFor      int
-	filesOpen     bool
-	modDrag       ui.DragState
-	folderDrag    ui.DragState
-	folderIDs     map[gfx.ID]Folder
-	menu          menus
-	files         map[int][]bundleFile
-	entries       map[int]library.Entry
-	work          *ui.EffectState[[]workspace.Bundle, *workspaceTask]
-	workTask      *workspaceTask
-	drop          ui.FileDropState
-	toaster       ui.Toaster
-	portraits     map[string]gfx.Bitmap
-	load          *ui.EffectState[scanResult, scanRequest]
-	loadKey       scanRequest
-	characterData *ui.EffectState[struct{}, struct{}]
-	update        updater
-	width         float32
+	settingsTab               int
+	libraryLauncher           gamedetect.Launcher
+	libraryLookup             *libraryLookup
+	findLibrary               *ui.EffectState[librarySuggestion, *libraryLookup]
+	librarySuggestion         librarySuggestion
+	op                        *operation
+	folderEdit                *folderEditor
+	folderFileCount           *ui.EffectState[int, *string]
+	filesFor                  int
+	filesOpen                 bool
+	revealRequest             *string
+	revealEffect              *ui.EffectState[struct{}, *string]
+	conflictDetailsFor        int
+	modDrag                   ui.DragState
+	folderDrag                ui.DragState
+	folderIDs                 map[gfx.ID]Folder
+	menu                      menus
+	files                     map[int][]bundleFile
+	entries                   map[int]library.Entry
+	librarySnapshot           library.Snapshot
+	work                      *ui.EffectState[workspaceResult, *workspaceTask]
+	workTask                  *workspaceTask
+	drop                      ui.FileDropState
+	toaster                   ui.Toaster
+	portraits                 map[string]gfx.Bitmap
+	load                      *ui.EffectState[scanResult, scanRequest]
+	loadKey                   scanRequest
+	characterData             *ui.EffectState[time.Time, struct{}]
+	characterRefresh          time.Time
+	libraryCharacterFetchedAt time.Time
+	update                    updater
+	width                     float32
 
 	invalidator vapp.Invalidator
 	window      atomic.Pointer[vapp.Window]
@@ -184,13 +198,14 @@ type app struct {
 
 func newApp() *app {
 	a := &app{
-		sidebarWidth:   sidebarDefault,
-		inspectorWidth: inspectorDefault,
-		systemMotion:   systemReduceMotion(),
-		expanded:       map[Folder]bool{},
-		selected:       map[int]bool{},
-		portraits:      loadPortraits(),
-		folderIDs:      map[gfx.ID]Folder{},
+		libraryLauncher: gamedetect.Steam,
+		sidebarWidth:    sidebarDefault,
+		inspectorWidth:  inspectorDefault,
+		systemMotion:    systemReduceMotion(),
+		expanded:        map[Folder]bool{},
+		selected:        map[int]bool{},
+		portraits:       loadPortraits(),
+		folderIDs:       map[gfx.ID]Folder{},
 	}
 	a.prefs = newPreferences(a.systemMotion)
 	a.toaster.Position = ui.ToastBottomCenter
@@ -198,6 +213,11 @@ func newApp() *app {
 	a.list.Label = func(i int) string { return a.mods[a.visible[i]].Name }
 	a.load = newScan()
 	a.characterData = newCharacterFetch()
+	a.folderFileCount = ui.NewEffectKeyed(countFolderFiles)
+	a.revealEffect = ui.NewEffectKeyed(func(_ context.Context, path *string) (struct{}, error) {
+		return struct{}{}, vapp.RevealPath(*path)
+	})
+	a.findLibrary = ui.NewEffectKeyed(findModFolder)
 	a.watch = ui.NewEffectKeyed(runWatch)
 	a.work = ui.NewEffectKeyed(runWorkspaceTask)
 	a.update.effect = newUpdate(&a.update.received)
@@ -256,7 +276,7 @@ func (a *app) findMod(id int) *Mod {
 }
 
 func (a *app) currentView() view {
-	return view{Scope: a.scope, State: a.stateFilter, Category: a.category, Order: a.order, Query: a.query}
+	return view{Scope: a.scope, State: a.stateFilter, Category: a.category, Order: a.order, Query: a.query, Tag: a.tag}
 }
 
 // refresh recomputes the visible rows when the view or the library changed.
@@ -268,6 +288,7 @@ func (a *app) refresh() {
 	if a.folderCounts == nil || a.appliedAt != a.version {
 		a.folderCounts = countFolderMods(a.folders, a.mods)
 		a.duplicates = duplicateIDs(a.mods)
+		a.tags = libraryTags(a.mods)
 	}
 	a.visible = visibleMods(a.mods, &a.folders, a.duplicates, current)
 	if a.visible == nil {
@@ -323,7 +344,7 @@ func (a *app) clearSelection() {
 }
 
 func (a *app) clearFilters() {
-	a.stateFilter, a.category = stateAll, 0
+	a.stateFilter, a.category, a.tag = stateAll, 0, ""
 }
 
 func (a *app) openScope(scope Scope) {
@@ -448,6 +469,8 @@ func (a *app) view(c ui.C) {
 	a.width = c.Bounds().Width
 	a.loading(c)
 	a.fetchCharacters(c)
+	a.findingLibrary(c)
+	a.revealingPath(c)
 	a.workspaceWork(c)
 	a.updating(c)
 	a.nexusWork(c)
@@ -470,7 +493,7 @@ func (a *app) view(c ui.C) {
 	if runtime.GOOS == "darwin" {
 		top = titlebarHeight
 	}
-	shell := ui.Row(c).Fill().PadTop(top)
+	shell := ui.Row(c).Fill().PadTop(top).DropFiles(&a.drop)
 	if len(a.p.Backdrop) > 0 {
 		shell = shell.GradientStops(ui.ToBottomRight, gfx.Stop(0, a.p.Backdrop[0]), gfx.Stop(0.55, a.p.Backdrop[1]), gfx.Stop(1, a.p.Backdrop[2]))
 	}
@@ -491,6 +514,7 @@ func (a *app) view(c ui.C) {
 			}
 		})
 	})
+	a.installDrop(c)
 	if runtime.GOOS == "darwin" {
 		ui.Row(c).Absolute().Top(0).Left(0).Right(0).Height(titlebarHeight).MovesWindow()
 	}

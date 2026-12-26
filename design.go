@@ -118,7 +118,7 @@ func (a *app) toggle(c ui.C, value *bool, disabled bool, label, tip string) ui.B
 				thumbSize = 18
 				thumb = gfx.Rect{X: track.X + track.Width - thumbSize - 3, Y: track.Y + (track.Height-thumbSize)/2, Width: thumbSize, Height: thumbSize}
 			}
-			if d.State.Disabled {
+			if disabled {
 				fill, dot = fill.WithAlpha(fill.Alpha*0.4), dot.WithAlpha(dot.Alpha*0.4)
 			}
 			if d.State.FocusVisible {
@@ -137,7 +137,7 @@ func (a *app) toggle(c ui.C, value *bool, disabled bool, label, tip string) ui.B
 		if d.State.Checked {
 			fill, thumb, offset = p.Primary, p.PrimaryForeground, 17
 		}
-		if d.State.Disabled {
+		if disabled {
 			fill, thumb = fill.WithAlpha(fill.Alpha*0.4), thumb.WithAlpha(thumb.Alpha*0.4)
 		}
 		if d.State.FocusVisible {

@@ -9,8 +9,10 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"cratebug-viva/internal/modtype"
 	"cratebug-viva/internal/pakbridge"
@@ -45,19 +47,41 @@ type Entry struct {
 	// old UAssetTool check: a Marvel Rivals pak index is routinely
 	// encrypted and does not count, and classic PAKs report false. It is
 	// informational only; Cratebug never encrypts or decrypts.
-	Encrypted bool
-	primaries int
+	Encrypted  bool
+	primaries  int
+	assetPaths []string
 }
 
 type Snapshot struct {
-	Entries       []Entry
-	Folders       []string
-	CharacterNote string
+	Entries            []Entry
+	Folders            []string
+	CharacterFetchedAt time.Time
 	// InspectionNote is set when Pakvals could not inspect (wholly or
 	// partly); entries then carry their discovered state unaudited.
 	InspectionNote      string
 	ConflictGroups      []ConflictGroup
 	ConflictUnavailable int
+}
+
+func PrimaryName(stem string, enabled bool) string {
+	if enabled {
+		return stem + ".pak"
+	}
+	return stem + ".pak_crateoff"
+}
+
+// WithEnabled records a completed primary rename. The asset listings
+// still describe the same files, so conflict checks can reuse them.
+func (s Snapshot) WithEnabled(index int, enabled bool) Snapshot {
+	s.Entries = slices.Clone(s.Entries)
+	entry := &s.Entries[index]
+	previous := entry.Pak
+	entry.Enabled, entry.Pak = enabled, PrimaryName(entry.Name, enabled)
+	entry.Files = slices.Clone(entry.Files)
+	entry.Files[0] = filepath.Join(filepath.Dir(entry.Files[0]), entry.Pak)
+	entry.Revision = fmt.Sprintf("%q:", entry.Pak) + strings.TrimPrefix(entry.Revision, fmt.Sprintf("%q:", previous))
+	s.ConflictGroups, s.ConflictUnavailable = findConflicts(s.Entries)
+	return s
 }
 
 // Discover lists supported files without reading their contents.
@@ -253,7 +277,6 @@ func applyInspection(snapshot Snapshot, report pakbridge.Report, characters modt
 			rejected[strings.ToLower(filepath.Clean(*issue.Path))] = true
 		}
 	}
-	listings := make([][]string, len(snapshot.Entries))
 	for index := range snapshot.Entries {
 		item := &snapshot.Entries[index]
 		for _, path := range item.Files {
@@ -313,9 +336,9 @@ func applyInspection(snapshot Snapshot, report pakbridge.Report, characters modt
 				item.Category = bundle.Category
 			}
 			item.HeroID, item.HeroName, item.SkinID, item.SkinName = modtype.ResolveCharacter(characters, paths)
-			listings[index] = paths
+			item.assetPaths = normalizedPaths(paths)
 		}
 	}
-	snapshot.ConflictGroups, snapshot.ConflictUnavailable = findConflicts(snapshot.Entries, listings)
+	snapshot.ConflictGroups, snapshot.ConflictUnavailable = findConflicts(snapshot.Entries)
 	return snapshot, nil
 }

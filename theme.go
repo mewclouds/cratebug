@@ -9,6 +9,8 @@ import (
 
 const (
 	pageInset            = 42
+	rowTrailingInset     = 24
+	toolbarTrailingInset = 12
 	controlHeight        = 34
 	compactControlHeight = 30
 	iconButtonSize       = 30

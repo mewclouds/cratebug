@@ -80,8 +80,8 @@ func (w *Workspace) ChangeFolder(ctx context.Context, change FolderChange) error
 	return nil
 }
 
-// removeFolder copies every file to Cratebug's storage before deleting
-// any original, then removes the emptied directories.
+// removeFolder verifies the whole tree before sending it to the Recycle Bin
+// or copying it to recovery storage.
 func (w *Workspace) removeFolder(ctx context.Context, from string, tags map[string]string) error {
 	prefix := EntryKey("", from) + string(filepath.Separator)
 	for key := range tags {
@@ -89,13 +89,8 @@ func (w *Workspace) removeFolder(ctx context.Context, from string, tags map[stri
 			delete(tags, key)
 		}
 	}
-	recovery, err := w.recovery()
-	if err != nil {
-		return err
-	}
-	base := filepath.Join(recovery, "removed-folder-"+rand.Text(), filepath.Base(from))
 	var dirs, files []string
-	err = fs.WalkDir(w.root.FS(), filepath.ToSlash(from), func(path string, entry fs.DirEntry, walkErr error) error {
+	err := fs.WalkDir(w.root.FS(), filepath.ToSlash(from), func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
@@ -116,6 +111,17 @@ func (w *Workspace) removeFolder(ctx context.Context, from string, tags map[stri
 	if err != nil {
 		return err
 	}
+	if RecycleBin != nil {
+		if err := w.recycle(ctx, []string{from}); err != nil {
+			return err
+		}
+		return w.saveTags(tags)
+	}
+	recovery, err := w.recovery()
+	if err != nil {
+		return err
+	}
+	base := filepath.Join(recovery, "removed-folder-"+rand.Text(), filepath.Base(from))
 	for _, file := range files {
 		if err := ctx.Err(); err != nil {
 			return err

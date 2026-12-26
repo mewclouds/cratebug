@@ -296,6 +296,33 @@ func (m *Mod) tagList() []string {
 	return tags
 }
 
+func (m *Mod) hasTag(wanted string) bool {
+	for tag := range strings.SplitSeq(m.Tags, ",") {
+		if strings.EqualFold(strings.TrimSpace(tag), wanted) {
+			return true
+		}
+	}
+	return false
+}
+
+func libraryTags(mods []Mod) []string {
+	names := map[string]string{}
+	for i := range mods {
+		for _, tag := range mods[i].tagList() {
+			key := strings.ToLower(tag)
+			if _, exists := names[key]; !exists {
+				names[key] = tag
+			}
+		}
+	}
+	var tags []string
+	for _, name := range names {
+		tags = append(tags, name)
+	}
+	sort.Slice(tags, func(i, j int) bool { return strings.ToLower(tags[i]) < strings.ToLower(tags[j]) })
+	return tags
+}
+
 type Page int
 
 const (
@@ -415,6 +442,7 @@ type view struct {
 	Category int
 	Order    Order
 	Query    string
+	Tag      string
 }
 
 // visibleMods returns indexes into mods, filtered and ordered for the view.
@@ -427,6 +455,9 @@ func visibleMods(mods []Mod, folders *Folders, duplicates map[int]bool, v view) 
 			continue
 		}
 		if v.Category != 0 && item.Category != categoryFilters[v.Category] {
+			continue
+		}
+		if v.Tag != "" && !item.hasTag(v.Tag) {
 			continue
 		}
 		if query != "" {

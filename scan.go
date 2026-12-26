@@ -17,7 +17,9 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 
+	"cratebug-viva/internal/gamedetect"
 	"cratebug-viva/internal/library"
 	"cratebug-viva/internal/modtype"
 	"cratebug-viva/internal/urlscheme"
@@ -74,9 +76,10 @@ func (a *app) fileRows(item *Mod) []bundleFile {
 const settingsVersion = 1
 
 type settingsFile struct {
-	Version     int               `json:"version"`
-	LibraryPath *string           `json:"library_path"`
-	Preferences *savedPreferences `json:"preferences,omitempty"`
+	Version         int                 `json:"version"`
+	LibraryPath     *string             `json:"library_path"`
+	Preferences     *savedPreferences   `json:"preferences,omitempty"`
+	LibraryLauncher gamedetect.Launcher `json:"library_launcher,omitempty"`
 
 	// NexusProtocol is the displaced nxm:// handler to restore on
 	// unregister. Paths only, never secrets.
@@ -237,12 +240,14 @@ func writeSettingsFile(path string, data []byte) error {
 }
 
 type scanResult struct {
+	Snapshot            library.Snapshot
 	Mods                []Mod
 	Folders             Folders
 	Files               map[int][]bundleFile
 	Entries             map[int]library.Entry
 	Fingerprint         string
-	CharacterNote       string
+	InspectionNote      string
+	CharacterFetchedAt  time.Time
 	Unchecked           int
 	ConflictGroups      []conflictGroup
 	ConflictUnavailable int
@@ -255,6 +260,7 @@ type conflictGroup struct {
 	mods         []int
 	relationship string
 	paths        int
+	shared       map[int][]string
 }
 
 // stableHashID derives a non-zero ID from a stable key (folder path, bundle
@@ -313,33 +319,41 @@ func newScan() *ui.EffectState[scanResult, scanRequest] {
 // fetchCharacterData is replaceable so tests never reach the network.
 var fetchCharacterData = modtype.LoadCharacterTable
 
-func newCharacterFetch() *ui.EffectState[struct{}, struct{}] {
-	return ui.NewEffect[struct{}, struct{}](func(ctx context.Context) (struct{}, error) {
+func newCharacterFetch() *ui.EffectState[time.Time, struct{}] {
+	return ui.NewEffect[time.Time, struct{}](func(ctx context.Context) (time.Time, error) {
 		settings, err := settingsPath()
 		if err != nil {
-			return struct{}{}, err
+			return time.Time{}, err
 		}
-		_, err = fetchCharacterData(ctx, filepath.Join(filepath.Dir(settings), "character-ids.json"))
-		return struct{}{}, err
+		table, err := fetchCharacterData(ctx, filepath.Join(filepath.Dir(settings), "character-ids.json"))
+		return table.FetchedAt, err
 	})
 }
 
 func (a *app) fetchCharacters(c ui.C) {
 	ui.Effect(c, a.characterData, struct{}{})
-	if _, err, done := a.characterData.Take(); done && err != nil {
-		log.Printf("character data refresh: %v", err)
+	if fetched, err, done := a.characterData.Take(); done {
+		if err != nil {
+			log.Printf("character data refresh: %v", err)
+		} else {
+			a.characterRefresh = fetched
+		}
+	}
+	if !a.characterRefresh.IsZero() && a.location.ready() && a.workTask == nil && a.op == nil && a.folderEdit == nil {
+		fetched := a.characterRefresh
+		a.characterRefresh = time.Time{}
+		if len(a.mods) > 0 && fetched.After(a.libraryCharacterFetchedAt) {
+			a.rescan()
+		}
 	}
 }
 
 func libraryViewModel(snapshot library.Snapshot) scanResult {
-	note := snapshot.CharacterNote
-	if snapshot.InspectionNote != "" {
-		if note != "" {
-			note += " "
-		}
-		note += snapshot.InspectionNote
+	result := scanResult{
+		Snapshot: snapshot,
+		Folders:  Folders{next: customFolder + 1}, Files: map[int][]bundleFile{}, Entries: map[int]library.Entry{},
+		InspectionNote: snapshot.InspectionNote, CharacterFetchedAt: snapshot.CharacterFetchedAt, ConflictUnavailable: snapshot.ConflictUnavailable,
 	}
-	result := scanResult{Folders: Folders{next: customFolder + 1}, Files: map[int][]bundleFile{}, Entries: map[int]library.Entry{}, CharacterNote: note, ConflictUnavailable: snapshot.ConflictUnavailable}
 	folders := map[string]Folder{"": Root}
 	usedFolders := map[int]bool{int(Root): true}
 	usedMods := map[int]bool{}
@@ -412,14 +426,22 @@ func libraryViewModel(snapshot library.Snapshot) scanResult {
 		result.Files[item.ID] = rows
 		result.Entries[item.ID] = each
 	}
-	for _, group := range snapshot.ConflictGroups {
-		translated := conflictGroup{relationship: group.Relationship, paths: group.PathCount}
-		for _, participant := range group.Participants {
-			translated.mods = append(translated.mods, result.Mods[participant.Entry].ID)
-		}
-		result.ConflictGroups = append(result.ConflictGroups, translated)
-	}
+	result.ConflictGroups = libraryConflicts(snapshot, result.Mods)
 	return result
+}
+
+func libraryConflicts(snapshot library.Snapshot, mods []Mod) []conflictGroup {
+	var groups []conflictGroup
+	for _, group := range snapshot.ConflictGroups {
+		translated := conflictGroup{relationship: group.Relationship, paths: group.PathCount, shared: map[int][]string{}}
+		for _, participant := range group.Participants {
+			id := mods[participant.Entry].ID
+			translated.mods = append(translated.mods, id)
+			translated.shared[id] = participant.Paths
+		}
+		groups = append(groups, translated)
+	}
+	return groups
 }
 
 func stableHashRaw(key string) uint32 {
@@ -451,6 +473,9 @@ func (a *app) startup() {
 		a.applyPreferences()
 	}
 	if err == nil {
+		if settings.LibraryLauncher == gamedetect.Epic {
+			a.libraryLauncher = gamedetect.Epic
+		}
 		a.nexusOptOut = settings.NexusProtocolOptOut
 		if saved := settings.NexusProtocol; saved != nil {
 			a.nexusDisplaced = urlscheme.Snapshot{
@@ -473,9 +498,10 @@ func (a *app) startup() {
 
 func (a *app) beginLoad(path string) {
 	a.location.Path = path
-	a.location.CharacterNote = ""
+	a.location.InspectionNote = ""
 	a.location.Unchecked = 0
 	a.mods, a.files, a.entries = nil, nil, nil
+	a.librarySnapshot = library.Snapshot{}
 	a.folders = Folders{next: customFolder + 1}
 	clear(a.expanded)
 	a.scope, a.order, a.query = Scope{}, orderLibrary, ""
@@ -493,6 +519,7 @@ func (a *app) scan(path string, save bool) {
 			a.location.SaveError = fmt.Sprintf("Could not save the mod folder: %v", err)
 			return
 		}
+		a.librarySuggestion = librarySuggestion{}
 	}
 	a.page = PageLibrary
 	a.startScan(path)
@@ -535,10 +562,12 @@ func (a *app) loading(c ui.C) {
 		return
 	}
 	a.mods, a.folders, a.files, a.entries = result.Mods, result.Folders, result.Files, result.Entries
+	a.librarySnapshot = result.Snapshot
 	a.watchBaseline = result.Fingerprint
 	a.conflictGroups, a.conflictUnavailable = result.ConflictGroups, result.ConflictUnavailable
 	a.location.Status = statusReady
-	a.location.CharacterNote = result.CharacterNote
+	a.location.InspectionNote = result.InspectionNote
+	a.libraryCharacterFetchedAt = result.CharacterFetchedAt
 	a.location.Unchecked = result.Unchecked
 	a.touch()
 }

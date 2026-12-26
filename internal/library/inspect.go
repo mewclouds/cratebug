@@ -120,17 +120,8 @@ func Scan(ctx context.Context, root, characterCache string) (Snapshot, error) {
 		}
 	}
 	characters, cached := modtype.CachedCharacterTable(characterCache)
-	if !cached || time.Since(characters.FetchedAt) >= modtype.CharacterTableMaxAge {
-		go func() {
-			refreshCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-			if err := modtype.RefreshCharacterTable(refreshCtx, characterCache); err != nil {
-				log.Printf("character data refresh: %v", err)
-			}
-		}()
-		if !cached {
-			snapshot.CharacterNote = "Downloading hero and skin names. Rescan to show them."
-		}
+	if cached {
+		snapshot.CharacterFetchedAt = characters.FetchedAt
 	}
 	return applyInspection(snapshot, pakbridge.Report{Bundles: merged, RejectedFiles: rejected}, characters)
 }

@@ -87,6 +87,7 @@ const (
 	entryReady entryStatus = iota
 	entrySkipped
 	entryBlocked
+	entryFailed
 )
 
 type changeKind int
@@ -106,7 +107,8 @@ type entry struct {
 	Item   Mod
 	// selectable marks install entries the user may toggle. It is false
 	// for incomplete bundles and name collisions.
-	selectable bool
+	selectable  bool
+	replaceable bool
 }
 
 func note(name, detail string, status entryStatus) entry {
@@ -176,7 +178,11 @@ type operation struct {
 	installFolders []Folder
 	// installSelected holds the chosen inclusion per bundle, parallel to
 	// installBundles. Deselected ready bundles show as skipped.
-	installSelected []bool
+	installSelected  []bool
+	installNames     []string
+	installReplace   []bool
+	installNaming    int
+	installNameDraft string
 	// installAssignments is the ready-to-apply subset with destinations.
 	installAssignments []installAssignment
 	Title              string
@@ -480,8 +486,33 @@ func confirmationSeconds(now, since time.Duration) int {
 }
 
 func (o *operation) canStart(now time.Duration) bool {
-	return o.Plan.ready() > 0 && !o.Plan.blocked() &&
+	return o.installNaming == 0 && o.Plan.ready() > 0 && (!o.Plan.blocked() || o.partialBatch()) &&
 		(!o.Plan.Destructive || (o.Acknowledged && o.waitSeconds(now) == 0))
+}
+
+func (o *operation) partialBatch() bool {
+	return o.Request.Kind == requestBatch && len(o.Request.IDs) > 1
+}
+
+func (o *operation) batchOutcome() (mood, string) {
+	completed := o.Plan.ready()
+	failed, skipped := 0, 0
+	for _, entry := range o.Plan.Entries {
+		switch entry.Status {
+		case entryFailed:
+			failed++
+		case entrySkipped, entryBlocked:
+			skipped++
+		}
+	}
+	if failed == 0 && skipped == 0 {
+		return pleased, "Changes applied"
+	}
+	state := pleased
+	if failed > 0 {
+		state = worried
+	}
+	return state, fmt.Sprintf("%d completed · %d failed · %d skipped", completed, failed, skipped)
 }
 
 func (a *app) enterReview(op *operation) {
@@ -517,7 +548,11 @@ func (a *app) operationDialog(c ui.C) {
 			default:
 				if op.Failure == "" {
 					ui.Column(c).Gap(12).Children(func() {
-						a.outcome(c, pleased, "Changes applied", nil)
+						state, heading := pleased, "Changes applied"
+						if op.partialBatch() {
+							state, heading = op.batchOutcome()
+						}
+						a.outcome(c, state, heading, nil)
 						a.operationEntries(c, op, true)
 					})
 				} else {
@@ -635,7 +670,11 @@ func (a *app) operationReview(c ui.C, op *operation) {
 			ui.Text(c, summary).Weight(gfx.WeightMedium)
 		})
 		if op.Plan.Destructive && ready > 0 {
-			a.muted(c, "Cratebug saves a recovery copy before deleting these files.")
+			if workspace.RecycleBin != nil {
+				a.muted(c, "Files go to the Recycle Bin.")
+			} else {
+				a.muted(c, "Cratebug saves a recovery copy before deleting these files.")
+			}
 		}
 		a.operationEntries(c, op, false)
 		if op.Plan.Destructive && ready > 0 {
@@ -649,10 +688,61 @@ func (a *app) operationReview(c ui.C, op *operation) {
 				}
 			})
 		}
-		if blocked > 0 {
+		if blocked > 0 && (!op.partialBatch() || ready == 0) {
 			a.callout(c, icons.TriangleAlert, p.Warning, func() { ui.Wrap(c, "Fix the blocked changes to continue.") })
 		}
 	})
+}
+
+func (a *app) installName(c ui.C, op *operation, each *entry, index int) bool {
+	if op.installNaming != index+1 {
+		label := "Rename " + each.Name + " for install"
+		title := ui.Row(c.Key("install-name")).Items(ui.Center).Gap(6).Shrink(1).Radius(a.p.ControlRadius).
+			Hit(ui.ID(c), label).Tooltip(label)
+		a.interactive(title, a.p.SurfaceHover, a.p.SurfaceActive)
+		title.Children(func() {
+			ui.Text(c, each.Name).Weight(gfx.WeightMedium).Shrink(1).Ellipsis()
+			ui.Icon(c, icons.Pencil).Size(12, 12).Shrink(0).Color(a.p.MutedForeground)
+		})
+		if title.Clicked() {
+			op.installNaming, op.installNameDraft = index+1, op.installNames[index]
+			c.Canvas().RequestFrame()
+		}
+		return false
+	}
+	accepted := false
+	var nameErr error
+	ui.Row(c.Key("editing-name")).Items(ui.Center).Gap(4).Children(func() {
+		field := ui.TextField(c.Key("draft"), &op.installNameDraft, "Install name", "").AutoFocus().
+			Grow(1).Shrink(1).Height(controlHeight).Radius(a.p.InputRadius).Background(a.p.Field).Border(1, a.p.FieldBorder)
+		field.OnKey(func(event gfx.KeyEvent) gfx.EventResult {
+			if event.Key == gfx.KeyEscape {
+				op.installNaming = 0
+				return gfx.EventResult{Handled: true, Repaint: true}
+			}
+			return gfx.EventResult{}
+		})
+		_, nameErr = op.installBundles[index].Renamed(op.installNameDraft)
+		save := a.iconButton(c.Key("apply-name"), icons.Check, "Apply name").Disabled(nameErr != nil).Clicked()
+		if a.iconButton(c.Key("cancel-name"), icons.X, "Cancel rename").Clicked() {
+			op.installNaming = 0
+			c.Canvas().RequestFrame()
+		}
+		if nameErr == nil && (save || field.Submitted()) {
+			op.installNaming = 0
+			name := strings.TrimSpace(op.installNameDraft)
+			if name != op.installNames[index] {
+				op.installNames[index] = name
+				op.installReplace[index] = false
+				accepted = true
+			}
+			c.Canvas().RequestFrame()
+		}
+	})
+	if nameErr != nil {
+		ui.Wrap(c, nameErr.Error()).FontSize(smallSize).Color(a.p.Warning)
+	}
+	return accepted
 }
 
 func (a *app) operationEntries(c ui.C, op *operation, completed bool) {
@@ -666,6 +756,7 @@ func (a *app) operationEntries(c ui.C, op *operation, completed bool) {
 		}
 		if op.Filter != op.lastFilter {
 			op.lastFilter, op.Page = op.Filter, 0
+			op.installNaming = 0
 		}
 		query := strings.ToLower(strings.TrimSpace(op.Filter))
 		var matches []*entry
@@ -681,10 +772,12 @@ func (a *app) operationEntries(c ui.C, op *operation, completed bool) {
 			ui.Row(c).Items(ui.Center).Justify(ui.End).Gap(8).Children(func() {
 				if ui.Button(c, "Previous").Ghost().Radius(a.p.ButtonRadius).Disabled(page == 0).Clicked() {
 					op.Page = max(page-1, 0)
+					op.installNaming = 0
 				}
 				ui.Text(c, fmt.Sprintf("%d / %d", page+1, pages))
 				if ui.Button(c, "Next").Ghost().Radius(a.p.ButtonRadius).Disabled(page+1 >= pages).Clicked() {
 					op.Page = page + 1
+					op.installNaming = 0
 				}
 			})
 		}
@@ -694,20 +787,29 @@ func (a *app) operationEntries(c ui.C, op *operation, completed bool) {
 		rebuild := false
 		for index := page * pageSize; index < len(matches) && index < (page+1)*pageSize; index++ {
 			each := matches[index]
+			bundleIndex := each.Item.ID
+			installing := op.Request.Kind == requestInstall && !completed && bundleIndex >= 0 && bundleIndex < len(op.installFolders)
 			status, color := "Ready", p.MutedForeground
 			switch {
 			case each.Status == entryReady && completed:
 				status, color = "Completed", p.Success
+				if op.Request.Kind == requestInstall && each.replaceable && op.installReplace[bundleIndex] {
+					status = "Replaced"
+				}
 			case each.Status == entrySkipped:
 				status, color = "Skipped", p.Subtle
 			case each.Status == entryBlocked:
 				status, color = "Blocked", p.Warning
+				if completed {
+					status, color = "Skipped", p.Subtle
+				}
+			case each.Status == entryFailed:
+				status, color = "Failed", p.Warning
 			}
 			a.well(c.KeyInt(index)).Gap(2).PadX(14).PadY(10).Children(func() {
 				ui.Row(c).Justify(ui.Between).Items(ui.Center).Gap(12).Children(func() {
 					ui.Row(c).Items(ui.Center).Gap(10).Grow(1).Shrink(1).Children(func() {
-						if op.Request.Kind == requestInstall && !completed && op.Phase == phaseReview && each.Item.ID >= 0 && each.Item.ID < len(op.installSelected) {
-							bundleIndex := each.Item.ID
+						if installing {
 							if a.check(c, &op.installSelected[bundleIndex], false, !each.selectable, "Install "+each.Name).Changed() {
 								rebuild = true
 							}
@@ -716,7 +818,13 @@ func (a *app) operationEntries(c ui.C, op *operation, completed bool) {
 							a.portrait(c, &each.Item, 36)
 						}
 						ui.Column(c).Grow(1).Shrink(1).Gap(2).Children(func() {
-							ui.Text(c, each.Name).Weight(gfx.WeightMedium).Ellipsis().EllipsisTooltip(true)
+							if installing && !op.installBundles[bundleIndex].Incomplete {
+								if a.installName(c, op, each, bundleIndex) {
+									rebuild = true
+								}
+							} else {
+								ui.Text(c, each.Name).Weight(gfx.WeightMedium).Ellipsis().EllipsisTooltip(true)
+							}
 							if each.Detail != "" {
 								ui.Wrap(c, each.Detail).FontSize(smallSize).Color(p.MutedForeground)
 							}
@@ -724,18 +832,24 @@ func (a *app) operationEntries(c ui.C, op *operation, completed bool) {
 					})
 					ui.Text(c, status).Shrink(0).FontSize(smallSize).Color(color)
 				})
-				if op.Request.Kind == requestInstall && !completed && each.Item.ID >= 0 && each.Item.ID < len(op.installFolders) {
-					bundleIndex := each.Item.ID
-					a.field(c, "Destination folder", func() {
+				if installing {
+					ui.Row(c.Key("destination")).Items(ui.Center).PadTop(4).Gap(8).Children(func() {
+						ui.Icon(c, icons.Folder).Size(iconSize, iconSize).Color(p.MutedForeground).Shrink(0)
 						options := op.Folders.options()
 						ids := make([]Folder, len(options))
 						for optionIndex, option := range options {
 							ids[optionIndex] = option.ID
 						}
-						if choice(a, c, &op.installFolders[bundleIndex], ids, op.Folders.displayPath, "Destination folder").Changed() {
+						if choice(a, c, &op.installFolders[bundleIndex], ids, op.Folders.displayPath, "Destination folder").Shrink(1).Changed() {
+							op.installReplace[bundleIndex] = false
 							rebuild = true
 						}
 					})
+					if each.replaceable {
+						if ui.Checkbox(c, &op.installReplace[bundleIndex], "Replace installed mod").Changed() {
+							rebuild = true
+						}
+					}
 				}
 				if each.Change == changeDelete && !completed {
 					ui.Column(c).Gap(4).PadTop(4).Children(func() {
@@ -752,6 +866,7 @@ func (a *app) operationEntries(c ui.C, op *operation, completed bool) {
 		// which the loop above is still rendering from this paint.
 		if rebuild {
 			a.installReview(op, op.installBundles, "")
+			c.Canvas().RequestFrame()
 		}
 	})
 }
@@ -782,12 +897,19 @@ func (a *app) operationFooter(c ui.C, op *operation, now time.Duration) {
 		if op.Plan.Destructive {
 			label = "Delete"
 		}
+		if op.partialBatch() && op.Plan.ready() > 0 && op.Plan.ready() < len(op.Plan.Entries) {
+			if op.Plan.Destructive {
+				label = "Delete " + modCount(op.Plan.ready())
+			} else {
+				label = "Apply to " + modCount(op.Plan.ready())
+			}
+		}
 		if wait := op.waitSeconds(now); wait > 0 && op.Acknowledged {
 			label = fmt.Sprintf("%s (%ds)", label, wait)
 		}
 		start := ui.Button(c, label).Radius(a.p.ButtonRadius).Disabled(!op.canStart(now))
 		if op.Plan.Destructive {
-			start.Destructive()
+			start.Destructive().Icon(icons.Trash)
 		}
 		if start.Clicked() {
 			op.Phase = phaseRunning

@@ -5,6 +5,8 @@ import (
 	"fmt"
 
 	"cratebug-viva/icons"
+	"cratebug-viva/internal/gamedetect"
+	"cratebug-viva/internal/workspace"
 
 	vapp "github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
@@ -81,7 +83,11 @@ func (a *app) settingsView(c ui.C) {
 
 func (a *app) safetySettings(c ui.C) {
 	a.settingsCard(c).Children(func() {
-		a.settingRow(c, "Confirm deletions", "Cratebug saves a recovery copy before deleting files.", func() {
+		summary := "Cratebug saves a recovery copy before deleting files."
+		if workspace.RecycleBin != nil {
+			summary = "Deleted files go to the Recycle Bin."
+		}
+		a.settingRow(c, "Confirm deletions", summary, func() {
 			a.fixedValue(c, "Always on")
 		})
 		a.settingRow(c, "Confirmation delay", "Wait 3 seconds before enabling Delete.", func() {
@@ -127,7 +133,7 @@ func (a *app) chooseLibraryFolder() {
 
 func (a *app) librarySettings(c ui.C) {
 	p := &a.p
-	loading := a.location.loading() || a.workTask != nil
+	loading := a.location.loading() || a.workTask != nil || a.libraryLookup != nil
 	ui.Column(c).Gap(14).Children(func() {
 		a.settingsCard(c).Children(func() {
 			summary := a.location.Path
@@ -145,6 +151,34 @@ func (a *app) librarySettings(c ui.C) {
 					}
 				}
 			})
+		})
+		a.settingsCard(c.Key("detect-library")).Children(func() {
+			summary := ""
+			if a.librarySuggestion.inUse {
+				summary = "Folder already in use"
+			}
+			a.settingRow(c, "Game launcher", summary, func() {
+				launcher := a.libraryLauncher
+				if choice(a, c, &launcher, []gamedetect.Launcher{gamedetect.Steam, gamedetect.Epic}, func(launcher gamedetect.Launcher) string {
+					return string(launcher)
+				}, "Game launcher").Icons([]gfx.Icon{icons.BrandSteam, icons.BrandEpicgames}).Disabled(loading).Changed() {
+					c.After(func() { a.saveLibraryLauncher(launcher) })
+					c.Canvas().RequestFrame()
+				}
+				if a.button(c, "Find folder").Icon(icons.Search).Disabled(loading).Clicked() {
+					a.librarySuggestion, a.prefs.LocationMessage = librarySuggestion{}, ""
+					a.libraryLookup = &libraryLookup{launcher: a.libraryLauncher, current: a.location.Path}
+					c.Canvas().RequestFrame()
+				}
+			})
+			if suggestion := a.librarySuggestion; suggestion.path != "" && !suggestion.inUse {
+				a.settingRow(c, "Found mod folder", suggestion.path, func() {
+					if ui.Button(c, "Use folder").Radius(p.ButtonRadius).Disabled(loading).Clicked() {
+						c.After(func() { a.scan(suggestion.path, true) })
+						c.Canvas().RequestFrame()
+					}
+				})
+			}
 		})
 		if a.location.Status == statusFailed {
 			a.callout(c, icons.TriangleAlert, p.Warning, func() { ui.Text(c, a.location.Failure).Shrink(1).Ellipsis().EllipsisTooltip(true) })

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io/fs"
 	"path/filepath"
@@ -25,6 +26,8 @@ type folderEditor struct {
 	open        bool
 	fileCount   int
 	counted     bool
+	countPath   *string
+	countError  string
 }
 
 func countFolderMods(folders Folders, mods []Mod) map[Folder]int {
@@ -114,6 +117,10 @@ func (a *app) folderRow(c ui.C, folder Folder, depth int) {
 				a.openScope(Scope{Kind: scopeFolder, Folder: folder})
 			}
 			ui.ContextMenu(c, row, func(menu *ui.MenuItems) {
+				if path, ok := a.folders.relative(folder); ok && menu.Item("Show in File Explorer").Icon(icons.FolderOpen).Clicked() {
+					a.showInExplorer(c, filepath.Join(a.location.Path, path))
+				}
+				menu.Separator()
 				actions := []folderAction{folderNew}
 				if folder != Root {
 					actions = []folderAction{folderNew, folderRename, folderMove, folderDelete}
@@ -201,6 +208,10 @@ func (a *app) openFolderEditor(action folderAction, folder, destination Folder, 
 	case folderNew:
 		editor.Destination = folder
 	case folderDelete:
+		if relative, ok := a.folders.relative(folder); ok {
+			path := filepath.Join(a.location.Path, relative)
+			editor.countPath = &path
+		}
 	default:
 		editor.Name = a.folders.name(folder)
 		editor.Destination = Root
@@ -291,16 +302,13 @@ func (a *app) folderDeleteDialog(c ui.C, editor *folderEditor) {
 			count++
 		}
 	}
-	if !editor.counted {
-		editor.counted = true
-		if relative, ok := a.folders.relative(editor.Folder); ok && a.location.Path != "" {
-			root := filepath.Join(a.location.Path, relative)
-			_ = filepath.WalkDir(root, func(_ string, entry fs.DirEntry, err error) error {
-				if err == nil && entry.Type().IsRegular() {
-					editor.fileCount++
-				}
-				return nil
-			})
+	if !editor.counted && editor.countPath != nil {
+		ui.Effect(c, a.folderFileCount, editor.countPath)
+		if files, err, done := a.folderFileCount.Take(); done {
+			editor.counted, editor.fileCount = true, files
+			if err != nil {
+				editor.countError = err.Error()
+			}
 		}
 	}
 	canvas := c.Canvas()
@@ -313,8 +321,20 @@ func (a *app) folderDeleteDialog(c ui.C, editor *folderEditor) {
 	}
 	ui.Modal(c, &editor.open, editor.Action.title(), ui.ModalSpec{Width: 440}, func() {
 		ui.Column(c).Gap(16).Children(func() {
-			ui.Wrap(c, fmt.Sprintf("Delete %s and all its contents? Cratebug saves a recovery copy of every file, including files that aren't mods.", a.folders.path(editor.Folder)))
-			a.muted(c, modCount(count)+" · "+plural(editor.fileCount, "file", "files"))
+			ui.Wrap(c, fmt.Sprintf("Delete %s and all its contents?", a.folders.path(editor.Folder)))
+			if workspace.RecycleBin != nil {
+				a.muted(c, "The folder goes to the Recycle Bin.")
+			} else {
+				ui.Wrap(c, "Cratebug saves a recovery copy of every file, including files that aren't mods.").Color(a.p.MutedForeground)
+			}
+			switch {
+			case editor.countError != "":
+				ui.Wrap(c, editor.countError).Color(a.p.Warning)
+			case editor.counted:
+				a.muted(c, modCount(count)+" · "+plural(editor.fileCount, "file", "files"))
+			default:
+				a.muted(c, "Counting files…")
+			}
 			if ui.Checkbox(c, &editor.Accepted, "I reviewed the folder and its contents.").Changed() {
 				editor.acceptedAt = canvas.Now()
 				if editor.Accepted && a.prefs.ConfirmationDelay {
@@ -331,11 +351,28 @@ func (a *app) folderDeleteDialog(c ui.C, editor *folderEditor) {
 		if wait > 0 && editor.Accepted {
 			label = fmt.Sprintf("%s (%ds)", label, wait)
 		}
-		if ui.Button(c, label).Radius(a.p.ButtonRadius).Destructive().Disabled(!editor.Accepted || wait > 0).Clicked() {
+		if ui.Button(c, label).Icon(icons.Trash).Radius(a.p.ButtonRadius).Destructive().Disabled(!editor.Accepted || wait > 0).Clicked() {
 			c.After(func() { a.submitFolder(editor) })
 		}
 	})
 	if !editor.open && a.folderEdit == editor {
 		a.folderEdit = nil
 	}
+}
+
+func countFolderFiles(ctx context.Context, root *string) (int, error) {
+	count := 0
+	err := filepath.WalkDir(*root, func(_ string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if entry.Type().IsRegular() {
+			count++
+		}
+		return nil
+	})
+	return count, err
 }
