@@ -23,6 +23,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.tag.outputs.value }}
+      version: ${{ steps.tag.outputs.version }}
       prerelease: ${{ steps.tag.outputs.prerelease }}
 
     steps:
@@ -47,7 +48,10 @@ jobs:
           if [[ "${TAG}" == *-* ]]; then
             PRERELEASE="true"
           fi
+          VERSION="${TAG#v}"
+          VERSION="${VERSION%%-*}"
           echo "value=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
 
   build-windows:
@@ -66,6 +70,19 @@ jobs:
         uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+
+      - name: Stamp the version from the tag
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ needs.resolve.outputs.version }}
+        run: |
+          $update = Get-Content update.go -Raw
+          $update = $update -replace 'appVersion\s*=\s*"[^"]+"', "appVersion = `"$env:RELEASE_VERSION`""
+          Set-Content update.go $update -NoNewline
+          $toml = Get-Content viva.toml -Raw
+          $toml = $toml -replace '(?m)^version\s*=.*$', "version = `"$env:RELEASE_VERSION`""
+          Set-Content viva.toml $toml -NoNewline
+          gofmt -w update.go
 
       - name: Set up .NET for Pakvals
         uses: actions/setup-dotnet@v6
@@ -112,6 +129,26 @@ jobs:
           name: windows
           path: release-assets/
 
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.resolve.outputs.tag }}
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Generate the changelog
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+        run: |
+          PREVIOUS="$(git describe --tags --abbrev=0 "${RELEASE_TAG}^" 2>/dev/null || true)"
+          go run ./cmd/changelog -from "${PREVIOUS}" -to "${RELEASE_TAG}" > "${RUNNER_TEMP}/changelog.md"
+
       - name: Write the release notes
         shell: bash
         env:
@@ -124,6 +161,7 @@ jobs:
 
           Cratebug is MIT licensed. The bundled Pakvals is GPL-3.0; see \`Pakvals-LICENSE\` and \`Pakvals-NOTICE.md\`.
           EOF
+          cat "${RUNNER_TEMP}/changelog.md" >> "${RUNNER_TEMP}/notes.md"
 
       - name: Create or update the GitHub release
         shell: bash
@@ -135,6 +173,7 @@ jobs:
         run: |
           if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
             gh release upload "${RELEASE_TAG}" release-assets/* --clobber
+            gh release edit "${RELEASE_TAG}" --title "Cratebug ${RELEASE_TAG}" --notes-file "${RUNNER_TEMP}/notes.md"
           else
             ARGS=(release create "${RELEASE_TAG}" release-assets/* --title "Cratebug ${RELEASE_TAG}" --notes-file "${RUNNER_TEMP}/notes.md")
             if [ "${RELEASE_PRERELEASE}" = "true" ]; then

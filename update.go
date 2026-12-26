@@ -26,6 +26,8 @@ import (
 	"github.com/vivaui/viva/ui"
 )
 
+// appVersion is stamped from the release tag by the Release workflow.
+// This value serves local builds only.
 const (
 	appVersion      = "0.1.6"
 	updateOwner     = "mewclouds"

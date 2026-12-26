@@ -136,8 +136,8 @@ See `$VIVA/docs/skills/building-with-viva/SKILL.md` and `$VIVA/examples/guides`.
 
 ## Releases
 
-1. Set `appVersion` in `update.go` and `version` in `viva.toml` to the new number. Commit.
-2. Tag the commit `v<version>` and push the tag. The Release workflow builds the installer and the portable zip. It publishes the GitHub release.
+1. Tag the commit `v<version>` and push the tag, as in `v0.2.0`. The Release workflow stamps that version into the built app and the installer. Do not edit `appVersion` or `viva.toml` for a release.
+2. The workflow builds the installer and the portable zip. It writes the release notes from the Conventional Commits since the previous tag. Run `go run ./cmd/changelog -from v0.1.6 -to HEAD` to preview them. It publishes the GitHub release.
 3. Keep the zip named `cratebug-windows-amd64.zip`. The updater looks for it by name.
 4. To update Pakvals, pin the full commit SHA in `installer/build-pakvals.ps1`. Keep the worker compatible with protocol version 2.
 

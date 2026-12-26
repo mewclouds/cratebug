@@ -13,7 +13,8 @@ if ($source -notmatch 'appVersion\s*=\s*"([^"]+)"') {
     throw 'appVersion was not found in update.go.'
 }
 $version = $Matches[1]
-if ($Tag -and $Tag.TrimStart('v') -ne $version) {
+$core = ($Tag.TrimStart('v') -split '-')[0]
+if ($Tag -and $core -ne $version) {
     throw "Tag $Tag does not match appVersion $version."
 }
 
