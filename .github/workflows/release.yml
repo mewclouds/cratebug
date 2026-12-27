@@ -161,6 +161,7 @@ jobs:
 
           Cratebug is MIT licensed. The bundled Pakvals is GPL-3.0; see \`Pakvals-LICENSE\` and \`Pakvals-NOTICE.md\`.
           EOF
+          echo "" >> "${RUNNER_TEMP}/notes.md"
           cat "${RUNNER_TEMP}/changelog.md" >> "${RUNNER_TEMP}/notes.md"
 
       - name: Create or update the GitHub release
