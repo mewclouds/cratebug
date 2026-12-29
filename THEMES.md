@@ -13,11 +13,13 @@ Seasonal themes use their own colors without changing the saved accent.
 
 - Choose an everyday style to pin it year-round.
 - A seasonal pin applies only during that theme's dates. For example, pinning Winter Wonderland
-  overrides Christmas in December. The pin stays saved and applies again next winter.
+  overrides Christmas in December. When the window ends, the saved seasonal style is wiped back
+  to Material Accent You and the pin is cleared: seasonal styles are limited edition and do not
+  carry to next year.
 - Choose "Follow seasons" to clear the pin. When no pin applies, Cratebug uses the calendar.
 
-With "Seasonal surprises" on, Settings lists the everyday styles, current themes and any saved
-style. Turning it off clears the pin and hides seasonal tiles, effects and pin controls. Cratebug
+With "Seasonal surprises" on, Settings lists the everyday styles and the themes currently in
+season. Turning it off clears the pin and hides seasonal tiles, effects and pin controls. Cratebug
 uses the saved everyday style, or Material Accent You if the saved style is seasonal.
 
 ## Calendar
@@ -63,7 +65,8 @@ outlines visible. Maintain at least 4.5:1 contrast for text on panels, cards and
 returns the style to display. Use it for the selection marker and appearance previews too.
 
 On each paint, `view` checks whether the active style changed. If it did, `applyPreferences`
-rebuilds `a.p`. Date changes never write to `settings.json` or require a timer.
+rebuilds `a.p`. No timer is needed: startup and `view` also wipe an expired saved seasonal
+style (see `resetExpiredSeasonalStyle`) and save that reset to `settings.json` once.
 
 [particles.go](particles.go) draws a fixed number of particles above the page and below menus and
 dialogs. The overlay never handles input. With "Reduce motion" on, the overlay draws the particles

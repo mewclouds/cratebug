@@ -463,6 +463,13 @@ func (a *app) shortcuts(c ui.C) {
 }
 
 func (a *app) view(c ui.C) {
+	if wiped, expired := a.prefs.resetExpiredSeasonalStyle(nowFunc()); expired {
+		// Save now, once: After only runs on event-delivered paints, so a
+		// callback queued here may never land. Memory first, so a failed
+		// save does not retry on every frame; startup retries from disk.
+		a.prefs = wiped
+		a.storePreferences(wiped)
+	}
 	if style := a.prefs.effectiveStyleAt(nowFunc()); style != a.p.Style {
 		a.applyPreferences()
 	}

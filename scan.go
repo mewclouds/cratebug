@@ -471,6 +471,9 @@ func (a *app) startup() {
 		}
 		a.prefs.Compact, a.prefs.ReduceMotion, a.prefs.ConfirmationDelay = prefs.Compact, prefs.ReduceMotion, prefs.ConfirmationDelay
 		a.applyPreferences()
+		if wiped, expired := a.prefs.resetExpiredSeasonalStyle(nowFunc()); expired {
+			a.storePreferences(wiped)
+		}
 	}
 	if err == nil {
 		if settings.LibraryLauncher == gamedetect.Epic {

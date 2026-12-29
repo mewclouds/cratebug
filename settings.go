@@ -204,8 +204,9 @@ func (a *app) appearanceSettings(c ui.C) {
 		group("Style", func() {
 			ui.Flow(c).Gap(12).Children(func() {
 				for _, style := range themeStyles {
-					// Seasonal tiles only appear inside their window (unless saved), and never
-					// when seasonal surprises are off: off means gone.
+					// Seasonal tiles only appear inside their window, and never
+					// when seasonal surprises are off: off means gone. An expired
+					// saved seasonal style has already been reset, so no exception.
 					if theme, seasonal := seasonalByStyle(style); seasonal && (!a.prefs.SeasonalSurprises || (style != a.prefs.Style && !theme.Contains(nowFunc()))) {
 						continue
 					}

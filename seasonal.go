@@ -125,6 +125,19 @@ func (p *Preferences) effectiveStyleAt(now time.Time) ThemeStyle {
 	return p.Style
 }
 
+// resetExpiredSeasonalStyle wipes a saved seasonal style once its window
+// has passed. Seasonal styles are limited edition: the pin does not carry
+// to next year. Everyday styles are never touched.
+func (p Preferences) resetExpiredSeasonalStyle(now time.Time) (Preferences, bool) {
+	theme, seasonal := seasonalByStyle(p.Style)
+	if !seasonal || theme.Contains(now) {
+		return p, false
+	}
+	p.Style = styleMaterialAccentYou
+	p.StylePinned = false
+	return p, true
+}
+
 // savedEffectiveStyle resolves the style from the settings file without an
 // app, for choosing the window icon at startup.
 func savedEffectiveStyle() ThemeStyle {
