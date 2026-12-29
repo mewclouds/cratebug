@@ -336,7 +336,14 @@ func (a *app) stylePreview(c ui.C, style ThemeStyle) {
 			ui.Row(c).Size(16, 4).Radius(2).Background(candidate.Foreground.WithAlpha(0.35))
 			ui.Row(c).Size(18, 4).Radius(2).Background(candidate.Foreground.WithAlpha(0.35))
 		})
-		ui.Column(c).Grow(1).MarginSides(5, 5, 5, 0).Pad(8).Gap(5).Radius(6).Background(candidate.Background).Items(ui.Start).Children(func() {
+		panel := ui.Column(c).Grow(1).MarginSides(5, 5, 5, 0).Pad(8).Gap(5).Radius(6).Background(candidate.Background).Items(ui.Start)
+		if _, seasonal := seasonalByStyle(style); seasonal {
+			panel.Border(1, candidate.Border)
+			panel.DrawOver(func(d *ui.DrawContext) {
+				drawStylePreviewAccent(d.Canvas, d.Rect, style, candidate.Dark)
+			})
+		}
+		panel.Children(func() {
 			ui.Row(c).Size(34, 9).Radius(candidate.ButtonRadius).Background(candidate.Primary)
 			ui.Row(c).FillWidth().Height(12).Radius(candidate.ControlRadius).Background(candidate.Surface)
 			ui.Row(c).FillWidth().Height(12).Radius(candidate.ControlRadius).Background(candidate.Surface)

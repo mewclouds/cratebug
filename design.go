@@ -5,6 +5,7 @@ import (
 
 	"cratebug-viva/icons"
 
+	"github.com/vivaui/viva/components"
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 )
@@ -19,8 +20,58 @@ func (a *app) interactive(box ui.Box, hover, pressed gfx.Color) ui.Box {
 		Focus(ui.Look{}.Ring(2, a.ring()))
 }
 
+// cardSurface is a rounded card body with seasonal border (and Winter Wonderland
+// corner frost), without an outer snow cap (for clipped cards whose wrapper draws the cap).
+func (a *app) cardSurface(c ui.C) ui.Box {
+	box := ui.Column(c).Radius(a.p.CardRadius).Background(a.p.Surface)
+	if a.winterFrost() {
+		box.Border(1, a.p.Border)
+		box.Draw(func(d *ui.DrawContext) {
+			a.drawFrostCorners(d.Canvas, d.Rect, frostCard)
+		})
+	} else if a.hasSeasonalDecor() {
+		box.Border(1, a.p.Border)
+	}
+	return box
+}
+
 func (a *app) card(c ui.C) ui.Box {
-	return ui.Column(c).Radius(a.p.CardRadius).Background(a.p.Surface)
+	box := a.cardSurface(c)
+	if a.winterFrost() {
+		box.DrawOver(func(d *ui.DrawContext) {
+			a.drawSnowCapRect(d.Canvas, d.Rect, a.p.CardRadius, 4.4, 3.1)
+		})
+	}
+	return box
+}
+
+func (a *app) modal(c ui.C, open *bool, title string, spec ui.ModalSpec, body, footer func()) bool {
+	if !a.hasSeasonalDecor() || body == nil {
+		return ui.Modal(c, open, title, spec, body, footer)
+	}
+	bounds := c.Bounds()
+	return ui.Modal(c, open, title, spec, func() {
+		ui.Column(c).Grow(1).Shrink(1).FillWidth().Draw(func(d *ui.DrawContext) {
+			width := spec.Width
+			if width <= 0 {
+				width = 448
+			}
+			geometry := components.BeginDialog(d.Canvas, a.p.Theme, bounds, components.DialogOptions{
+				ContentSize: gfx.Size{Width: width},
+				FitBody:     true,
+			}).Layout(spec.Description)
+			sideInset := geometry.Header.X - geometry.Content.X
+			topInset := geometry.Body.Y - geometry.Content.Y
+			bottomInset := (geometry.Content.Y + geometry.Content.Height) - (geometry.Body.Y + geometry.Body.Height)
+			rect := gfx.Rect{
+				X:      d.Rect.X - sideInset,
+				Y:      d.Rect.Y - topInset,
+				Width:  d.Rect.Width + 2*sideInset,
+				Height: d.Rect.Height + topInset + bottomInset,
+			}
+			a.drawModalDecor(d.Canvas, rect)
+		}).Children(body)
+	}, footer)
 }
 
 func (a *app) well(c ui.C) ui.Box {

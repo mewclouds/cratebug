@@ -288,62 +288,63 @@ func newPalette(dark bool, accent Accent, style ThemeStyle, reduceMotion bool) p
 		cardRadius, dialogRadius = 16, 24
 		radiusControl, radiusSurface = 8, dialogRadius
 	} else if style == styleWinterWonderland {
-		// A fixed seasonal scheme built on frost blue, snow white and winter
-		// lavender; the accent does not drive this style.
+		// A fixed seasonal scheme built on obsidian night / glacier mist with
+		// crisp snow white and frost highlights; the accent does not drive this style.
 		if dark {
-			sidebar = hsl(230, 0.35, 0.08)
-			canvas = hsl(228, 0.32, 0.12)
-			surface = hsl(226, 0.30, 0.16)
-			surfaceHover, surfaceActive = hsl(226, 0.30, 0.19), hsl(226, 0.28, 0.23)
-			text = hsl(212, 0.70, 0.92)
-			mutedForeground, subtle = hsl(218, 0.30, 0.76), hsl(218, 0.25, 0.66)
-			border, outline = hsl(228, 0.25, 0.18), hsl(222, 0.25, 0.55)
-			popover = hsl(226, 0.28, 0.20)
-			field = hsl(228, 0.30, 0.23)
-			button = hsl(255, 0.25, 0.32)
-			primary = hsl(217, 0.55, 0.72)
-			onPrimary = hsl(222, 0.40, 0.14)
-			info = hsl(255, 0.45, 0.75)
+			sidebar = gfx.RGB24(0x0a0c10)
+			canvas = gfx.RGB24(0x11141b)
+			surface = gfx.RGB24(0x181c25)
+			surfaceHover, surfaceActive = gfx.RGB24(0x202633), gfx.RGB24(0x283040)
+			text = gfx.RGB24(0xeef3fa)
+			mutedForeground, subtle = gfx.RGB24(0x9aa7bc), gfx.RGB24(0x7a879d)
+			border, outline = gfx.RGB24(0x232a38), gfx.RGB24(0x6e7d96)
+			input = gfx.RGB24(0x323a4b)
+			popover = gfx.RGB24(0x181c25)
+			field, fieldBorder = gfx.RGB24(0x131720), gfx.RGB24(0x283244)
+			button = gfx.RGB24(0x212734)
+			primary = gfx.RGB24(0xd4e4fb)
+			onPrimary = gfx.RGB24(0x0e1522)
+			onSecondary = gfx.RGB24(0xdde7f6)
+			info = gfx.RGB24(0x9ec0f0)
 			success, warning = tone(0xa3c99a, 0), tone(0xe3b168, 0)
 			danger, dangerForeground = gfx.RGB24(0xffb4ab), gfx.RGB24(0x690005)
-			backdrop = []gfx.Color{hsl(217, 0.45, 0.07), hsl(228, 0.35, 0.11), hsl(255, 0.32, 0.09)}
-			particles = []gfx.Color{gfx.RGB24(0xffffff)}
+			backdrop = []gfx.Color{gfx.RGB24(0x06070a), gfx.RGB24(0x090b10), gfx.RGB24(0x0f141e)}
+			particles = []gfx.Color{gfx.RGB24(0xffffff), gfx.RGB24(0xdceaff), gfx.RGB24(0xb9d2f7)}
 			particleShape = particleSnow
-			onSecondary = hsl(255, 0.25, 0.85)
-			navActive = button
+			navActive = gfx.RGB24(0x1f2633)
+			segmentActive = gfx.RGB24(0x262e3d)
 		} else {
-			sidebar = hsl(217, 0.55, 0.87)
-			canvas = gfx.RGB24(0xd6e8fa)
-			surface = hsl(212, 0.80, 0.97)
-			surfaceHover, surfaceActive = hsl(213, 0.70, 0.95), hsl(214, 0.60, 0.91)
-			text = hsl(222, 0.35, 0.16)
-			mutedForeground, subtle = hsl(220, 0.25, 0.34), hsl(220, 0.20, 0.44)
-			border, outline = hsl(214, 0.45, 0.88), hsl(217, 0.30, 0.58)
-			popover = hsl(210, 0.85, 0.99)
-			field = hsl(214, 0.55, 0.87)
-			button = hsl(255, 0.30, 0.90)
-			primary = hsl(217, 0.45, 0.43)
+			sidebar = gfx.RGB24(0xdbe3ef)
+			canvas = gfx.RGB24(0xebf1f8)
+			surface = gfx.RGB24(0xf9fbfe)
+			surfaceHover, surfaceActive = gfx.RGB24(0xf1f5fb), gfx.RGB24(0xe4ecf7)
+			text = gfx.RGB24(0x161e2b)
+			mutedForeground, subtle = gfx.RGB24(0x49586e), gfx.RGB24(0x5f6f87)
+			border, outline = gfx.RGB24(0xd2deee), gfx.RGB24(0x6d819e)
+			input = gfx.RGB24(0xc2d0e4)
+			popover = gfx.RGB24(0xf9fbfe)
+			field, fieldBorder = gfx.RGB24(0xffffff), gfx.RGB24(0xc5d4e8)
+			button = gfx.RGB24(0xe1eaf5)
+			primary = gfx.RGB24(0x244a7a)
 			onPrimary = gfx.RGB24(0xffffff)
-			info = hsl(255, 0.35, 0.48)
+			onSecondary = gfx.RGB24(0x18263a)
+			info = gfx.RGB24(0x3a6499)
 			success, warning = tone(0, 0x3f7340), tone(0, 0x8a5a12)
 			danger, dangerForeground = gfx.RGB24(0xba1a1a), gfx.RGB24(0xffffff)
-			backdrop = []gfx.Color{hsl(217, 0.65, 0.80), gfx.RGB24(0xd6e8fa), hsl(255, 0.45, 0.82)}
-			particles = []gfx.Color{gfx.RGB24(0xffffff)}
+			backdrop = []gfx.Color{gfx.RGB24(0xd3deee), gfx.RGB24(0xdfe8f4), gfx.RGB24(0xd8e3f2)}
+			particles = []gfx.Color{gfx.RGB24(0xffffff), gfx.RGB24(0xf5faff), gfx.RGB24(0xbdd4f2)}
 			particleShape = particleSnow
-			onSecondary = hsl(255, 0.30, 0.16)
 			navActive = surface
+			segmentActive = gfx.RGB24(0xe2ebf7)
 			listActiveAlpha = 0.14
 		}
-		input = outline
 		mutedFill = sidebar
 		buttonHover = button.Mix(primary, 0.08)
 		buttonActive = button.Mix(primary, 0.12)
-		fieldBorder = field
-		segmentActive = button
-		controlRadius, inputRadius = 12, 8
+		controlRadius, inputRadius = 11, 10
 		buttonRadius = gfx.RadiusFull
-		cardRadius, dialogRadius = 18, 24
-		radiusControl, radiusSurface = 8, dialogRadius
+		cardRadius, dialogRadius = 18, 22
+		radiusControl, radiusSurface = 10, dialogRadius
 	} else if style == styleChristmas {
 		if dark {
 			sidebar = hsl(160, 0.30, 0.08)
@@ -782,9 +783,9 @@ func newPalette(dark bool, accent Accent, style ThemeStyle, reduceMotion bool) p
 		p.Overlay = gfx.RGB24(0x2f2820).WithAlpha(0.28)
 	}
 	if style == styleWinterWonderland {
-		p.Overlay = gfx.RGB24(0x1b2a44).WithAlpha(0.32)
+		p.Overlay = gfx.RGB24(0x142236).WithAlpha(0.32)
 		if dark {
-			p.Overlay = gfx.RGB24(0x000000).WithAlpha(0.6)
+			p.Overlay = gfx.RGB24(0x020408).WithAlpha(0.68)
 		}
 	}
 	if style == styleMaterialAccentYou {

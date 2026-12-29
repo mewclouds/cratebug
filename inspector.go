@@ -242,7 +242,13 @@ func (a *app) inspectorDrawer(c ui.C) {
 		return
 	}
 	ui.Drawer(c, &a.drawer, "", ui.DrawerSpec{Side: ui.DrawerRight, Size: 370}, func() {
-		ui.Column(c).Fill().Background(a.p.Surface).Children(func() { a.inspectorScroll(c, item) })
+		surface := ui.Column(c).Fill().Background(a.p.Surface)
+		if a.winterFrost() {
+			surface.Draw(func(d *ui.DrawContext) {
+				a.drawFrostCorners(d.Canvas, d.Rect, frostCard)
+			})
+		}
+		surface.Children(func() { a.inspectorScroll(c, item) })
 	}, nil)
 	if !a.drawer {
 		a.inspected = 0
@@ -260,7 +266,7 @@ func (a *app) filesDialog(c ui.C) {
 		a.filesOpen = false
 		return
 	}
-	ui.Modal(c, &a.filesOpen, "Mod files", ui.ModalSpec{Width: 460}, func() {
+	a.modal(c, &a.filesOpen, "Mod files", ui.ModalSpec{Width: 460}, func() {
 		p := &a.p
 		ui.Column(c).Gap(8).Children(func() {
 			ui.Text(c, a.folders.displayPath(item.Folder)).Color(p.MutedForeground)

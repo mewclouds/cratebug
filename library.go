@@ -187,6 +187,11 @@ func (a *app) libraryView(c ui.C) {
 	showCategory, showSize := listWidth >= categoryMin, listWidth >= 500
 
 	column := ui.Column(c).Grow(1).Shrink(1)
+	if inspected != nil && a.hasSeasonalDecor() && !a.winterFrost() {
+		column.Draw(func(d *ui.DrawContext) {
+			a.drawLibraryInnerDecor(d.Canvas, d.Rect)
+		})
+	}
 	column.Children(func() {
 		ui.Column(c).PadX(pageInset).PadTop(26).PadBottom(12).Gap(16).Children(func() {
 			ui.Row(c).Justify(ui.Between).Items(ui.Center).Gap(16).Children(func() {
@@ -248,7 +253,15 @@ func (a *app) libraryView(c ui.C) {
 			a.inspectorWidth = min(max(a.width-x-panelMargin, inspectorMin), limit)
 		}
 		ui.Column(c).Width(a.inspectorWidth).Shrink(0).PadY(10).PadRight(10).Children(func() {
-			a.card(c).Grow(1).Clip().Children(func() { a.inspectorScroll(c, inspected) })
+			wrap := ui.Column(c).Grow(1)
+			if a.winterFrost() {
+				wrap.DrawOver(func(d *ui.DrawContext) {
+					a.drawSnowCapRect(d.Canvas, d.Rect, a.p.CardRadius, 4.8, 3.1)
+				})
+			}
+			wrap.Children(func() {
+				a.cardSurface(c).Grow(1).Clip().Children(func() { a.inspectorScroll(c, inspected) })
+			})
 		})
 	}
 }
@@ -363,18 +376,32 @@ func (a *app) toolbar(c ui.C, conflicts, available bool) {
 		if searching || a.activeFilterLabel() != "" {
 			a.sectionLabel(c, plural(len(a.visible), "result", "results")).Shrink(0).PadRight(4)
 		}
-		search := ui.TextField(c, &a.query, "Search mods", "Search mods…").Icon(icons.Search).
-			Grow(1).Shrink(1).MinWidth(150).MaxWidth(280).Height(controls).Radius(p.InputRadius).
-			Background(p.Field).Border(1, p.FieldBorder).Disabled(!available)
-		if searching && available {
-			search.Action(icons.X, "Clear search")
-			if search.ActionClicked() {
-				a.query = ""
-				a.requestSearchFocus(c)
-			}
+		searchWrap := ui.Row(c).Grow(1).Shrink(1).MinWidth(150).MaxWidth(280)
+		switch a.p.Style {
+		case styleWinterWonderland:
+			searchWrap.DrawOver(func(d *ui.DrawContext) {
+				a.drawFrostCorners(d.Canvas, d.Rect, frostSearch)
+				a.drawSnowCapRect(d.Canvas, d.Rect, p.InputRadius, 3.6, 5.9)
+			})
+		case styleChristmas:
+			searchWrap.DrawOver(func(d *ui.DrawContext) {
+				a.drawWarmSnowCapRect(d.Canvas, d.Rect, p.InputRadius, 3.2, 4.8)
+			})
 		}
-		search.OnKey(a.searchKey)
-		ui.FocusBind(search, &a.focus, focusSearch)
+		searchWrap.Children(func() {
+			search := ui.TextField(c, &a.query, "Search mods", "Search mods…").Icon(icons.Search).
+				Grow(1).Shrink(1).Height(controls).Radius(p.InputRadius).
+				Background(p.Field).Border(1, p.FieldBorder).Disabled(!available)
+			if searching && available {
+				search.Action(icons.X, "Clear search")
+				if search.ActionClicked() {
+					a.query = ""
+					a.requestSearchFocus(c)
+				}
+			}
+			search.OnKey(a.searchKey)
+			ui.FocusBind(search, &a.focus, focusSearch)
+		})
 		if a.query != a.applied.Query {
 			c.Canvas().RequestFrame()
 		}

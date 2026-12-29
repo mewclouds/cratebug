@@ -511,14 +511,29 @@ func (a *app) view(c ui.C) {
 				a.sidebarWidth = min(max(width, sidebarMin), sidebarMax)
 			}
 		}
-		ui.Row(c).Grow(1).Shrink(1).MarginRight(panelMargin).MarginBottom(panelMargin).Radius(a.p.CardRadius).
-			Background(a.p.Background).Clip().Children(func() {
-			switch a.page {
-			case PageSettings:
-				a.settingsView(c)
-			default:
-				a.libraryView(c)
+		panelWrap := ui.Row(c).Grow(1).Shrink(1).MarginRight(panelMargin).MarginBottom(panelMargin)
+		if a.hasSeasonalDecor() {
+			panelWrap.DrawOver(func(d *ui.DrawContext) {
+				a.drawPanelTopDecor(d.Canvas, d.Rect)
+			})
+		}
+		dockedInspector := a.hasDockedInspector()
+		panelWrap.Children(func() {
+			panel := ui.Row(c).Fill().Radius(a.p.CardRadius).Background(a.p.Background).Clip()
+			if a.hasSeasonalDecor() {
+				panel.Border(1, a.p.Border)
+				panel.Draw(func(d *ui.DrawContext) {
+					a.drawPanelInnerDecor(d.Canvas, d.Rect, dockedInspector)
+				})
 			}
+			panel.Children(func() {
+				switch a.page {
+				case PageSettings:
+					a.settingsView(c)
+				default:
+					a.libraryView(c)
+				}
+			})
 		})
 	})
 	a.installDrop(c)
@@ -645,6 +660,11 @@ func (a *app) navFill(c ui.C, row ui.Box, id gfx.ID, label string, icon gfx.Icon
 	if active {
 		row.Background(p.NavActive)
 		iconColor, textColor, weight = p.Primary, p.Foreground, gfx.WeightMedium
+		if a.winterFrost() && labels > 0.5 {
+			row.DrawOver(func(d *ui.DrawContext) {
+				a.drawSnowCapRect(d.Canvas, d.Rect, p.ButtonRadius, 3.0, 8.2)
+			})
+		}
 	}
 	if labels <= 0 {
 		row.Tooltip(label)

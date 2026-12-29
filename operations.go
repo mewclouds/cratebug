@@ -531,7 +531,7 @@ func (a *app) operationDialog(c ui.C) {
 	if op.Phase == phaseReview && op.Acknowledged && op.waitSeconds(now) > 0 {
 		canvas.RequestFrame()
 	}
-	ui.Modal(c, &op.open, op.Title, ui.ModalSpec{Width: 600}, func() {
+	a.modal(c, &op.open, op.Title, ui.ModalSpec{Width: 600}, func() {
 		limit := max(c.Bounds().Height-200, 235)
 		ui.Scroll(c).MaxHeight(limit).PadRight(4).Children(func() {
 			switch op.Phase {

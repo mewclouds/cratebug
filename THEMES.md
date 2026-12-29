@@ -30,14 +30,14 @@ Christmas and New Year's Eve from December 27 through 30.
 
 | Theme | Dates | Effect | Ladybug accessory |
 | --- | --- | --- | --- |
-| Winter Wonderland | December through February | Snow | None |
-| Sakura Spring | March through May | Cherry blossom petals | Blossom |
-| Summer Solstice | June through August | Rising bubbles | Sunglasses |
-| Autumn Harvest | September through November | Falling leaves | Scarf |
-| Valentine's Day | February 10 to 14 | Hearts | Heart |
-| Halloween | October 1 to 31 | Ghosts | Witch hat |
-| Christmas | December 1 to 26 | Snow | Santa hat |
-| New Year's Eve | December 31 to January 2 | Sparkles | Party hat |
+| Winter Wonderland | December through February | Snow, snow caps & corner frost | Crate snow rim |
+| Sakura Spring | March through May | Tumbling petals, corner branch & rested petals | Blossom |
+| Summer Solstice | June through August | Gleaming bubbles, sunlit rim & corner caustics | Sunglasses |
+| Autumn Harvest | September through November | Swaying leaves & settled lower-corner leaf clusters | Scarf |
+| Valentine's Day | February 10 to 14 | Rising hearts & rose-gold corner filigree | Heart |
+| Halloween | October 1 to 31 | Expressive ghosts & corner cobweb | Witch hat |
+| Christmas | December 1 to 26 | Warm-glint snow, string lights, pine holly & warm snow caps | Santa hat |
+| New Year's Eve | December 31 to January 2 | Star sparkles, confetti & champagne starburst corners | Party hat |
 
 ## Colors
 
@@ -46,7 +46,7 @@ These colors guide the palettes. For the exact light and dark colors of each con
 
 | Theme | Reference colors |
 | --- | --- |
-| Winter Wonderland | Frost blue `#6085BF`, snow white `#D6E8FA`, lavender `#A59ACF` |
+| Winter Wonderland | Obsidian night `#0A0C10`, glacier mist `#EBF1F8`, snow white `#F1F6FF`, glacial frost `#D4E4FB` / `#244A7A` |
 | Sakura Spring | Sakura pink `#F2A7BE`, sage `#98B89A`, petal white `#FFF0F5`, lavender `#C4B5DE`, plum `#251D2D` |
 | Summer Solstice | Turquoise `#54C7C3`, peach `#FFB38A`, gold `#F4D477`, seafoam `#BCE5D5`, deep blue `#142C38` |
 | Autumn Harvest | Burnt orange `#C97945`, amber `#E5B567`, burgundy `#9C4657`, olive `#929B70`, chestnut `#2D211F` |
@@ -70,7 +70,10 @@ style (see `resetExpiredSeasonalStyle`) and save that reset to `settings.json` o
 
 [particles.go](particles.go) draws a fixed number of particles above the page and below menus and
 dialogs. The overlay never handles input. With "Reduce motion" on, the overlay draws the particles
-in fixed positions and stops requesting frames.
+in fixed positions and stops requesting frames. [frost.go](frost.go) adds static organic snow caps
+along top surface rims and cached crystalline corner hoarfrost stamps for Winter Wonderland, and
+[seasonal_decor.go](seasonal_decor.go) adds tailored non-duplicated surface touches for the other
+seven seasonal themes (single touch on Library and Settings, full signature touch on Modals).
 
 [brand.go](brand.go) changes the ladybug's accessories with the active style. Keep its expressions
 visible. The window icon changes only at startup. If Christmas is active, `config()` in

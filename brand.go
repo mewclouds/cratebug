@@ -174,6 +174,29 @@ func (a *app) mascot(c ui.C, size float32, state mood, phase float32) ui.Box {
 		for _, y := range []float32{rim + 5.6, rim + 11} {
 			stroke(1.5, ink.WithAlpha(0.42), gfx.MoveTo(left, y), gfx.LineTo(right, y))
 		}
+		if a.p.Style == styleWinterWonderland {
+			snowFill := gfx.RGB24(0xe6f0ff)
+			snowStroke := gfx.RGB24(0x82a8e0).WithAlpha(0.4)
+			if !a.p.Dark {
+				snowFill = gfx.RGB24(0xffffff)
+				snowStroke = gfx.RGB24(0x628cc6).WithAlpha(0.45)
+			}
+			tuftStyle := gfx.PathStyle{Fill: snowFill, Stroke: snowStroke, StrokeWidth: 0.6 * unit, Join: gfx.JoinRound}
+			leftTuft := []gfx.PathCommand{
+				gfx.MoveTo(4.6, rim+0.1),
+				gfx.QuadTo(6.4, rim-2.7, 9.2, rim-2.0),
+				gfx.QuadTo(11.0, rim-1.7, 12.2, rim),
+				gfx.ClosePath(),
+			}
+			rightTuft := []gfx.PathCommand{
+				gfx.MoveTo(27.8, rim),
+				gfx.QuadTo(29.4, rim-2.1, 31.8, rim-2.3),
+				gfx.QuadTo(34.2, rim-2.4, 35.4, rim+0.1),
+				gfx.ClosePath(),
+			}
+			d.Canvas.DrawPath(gfx.NewPath(40, 40, leftTuft...), d.Rect, tuftStyle)
+			d.Canvas.DrawPath(gfx.NewPath(40, 40, rightTuft...), d.Rect, tuftStyle)
+		}
 
 		switch state {
 		case worried:

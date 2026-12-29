@@ -365,9 +365,12 @@ func TestWinterWonderlandPalette(t *testing.T) {
 				t.Errorf("dark=%v: contrast %.2f below 4.5 for %v on %v", dark, ratio, pair[0], pair[1])
 			}
 		}
-		// The centre of the light gradient is the reference snow white.
-		if !dark && p.Backdrop[1] != gfx.RGB24(0xd6e8fa) {
-			t.Errorf("light backdrop centre is %v, want snow white #d6e8fa", p.Backdrop[1])
+		// The backdrop stays an obsidian night gradient in dark mode and glacier mist in light mode.
+		if dark && p.Backdrop[1] != gfx.RGB24(0x090b10) {
+			t.Errorf("dark backdrop centre is %v, want obsidian night #090b10", p.Backdrop[1])
+		}
+		if !dark && p.Backdrop[1] != gfx.RGB24(0xdfe8f4) {
+			t.Errorf("light backdrop centre is %v, want glacier mist #dfe8f4", p.Backdrop[1])
 		}
 	}
 }

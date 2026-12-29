@@ -161,7 +161,7 @@ func (a *app) nexusTakeoverDialog(c ui.C) {
 	if owner == "" {
 		owner = "Another app"
 	}
-	ui.Modal(c, &a.nexusTakeover, "Take over nxm:// links?", ui.ModalSpec{Width: 480}, func() {
+	a.modal(c, &a.nexusTakeover, "Take over nxm:// links?", ui.ModalSpec{Width: 480}, func() {
 		ui.Wrap(c, fmt.Sprintf("%s currently handles nxm:// download links. Take over so Nexus downloads open in Cratebug? Cratebug remembers the old handler and restores it if you turn this off.", owner)).
 			FontSize(secondarySize).Color(a.p.MutedForeground)
 	}, func() {

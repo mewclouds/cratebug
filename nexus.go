@@ -590,7 +590,7 @@ func (a *app) nexusDialog(c ui.C) {
 	if dlg == nil {
 		return
 	}
-	ui.Modal(c, &dlg.open, "Nexus Mods", ui.ModalSpec{Width: 520}, func() {
+	a.modal(c, &dlg.open, "Nexus Mods", ui.ModalSpec{Width: 520}, func() {
 		switch {
 		case dlg.downloading:
 			received, total := dlg.received.Load(), dlg.total.Load()

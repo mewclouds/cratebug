@@ -57,7 +57,11 @@ func (a *app) folderRows(c ui.C) {
 			}
 		}
 	})
-	ui.Scroll(c).Grow(1).Shrink(1).Gap(2).Children(func() {
+	scroll := ui.Scroll(c).Grow(1).Shrink(1).Gap(2)
+	if a.winterFrost() {
+		scroll.PadTop(3)
+	}
+	scroll.Children(func() {
 		for _, each := range a.folders.visible(a.expanded) {
 			a.folderRow(c, each.ID, each.Depth)
 		}
@@ -258,7 +262,7 @@ func (a *app) folderDialog(c ui.C) {
 		a.folderDeleteDialog(c, editor)
 		return
 	}
-	ui.Modal(c, &editor.open, editor.Action.title(), ui.ModalSpec{Width: 440}, func() {
+	a.modal(c, &editor.open, editor.Action.title(), ui.ModalSpec{Width: 440}, func() {
 		ui.Column(c).Gap(16).Children(func() {
 			if editor.Action == folderNew {
 				a.muted(c, "Create in "+a.folders.displayPath(editor.Destination))
@@ -319,7 +323,7 @@ func (a *app) folderDeleteDialog(c ui.C, editor *folderEditor) {
 			canvas.RequestFrame()
 		}
 	}
-	ui.Modal(c, &editor.open, editor.Action.title(), ui.ModalSpec{Width: 440}, func() {
+	a.modal(c, &editor.open, editor.Action.title(), ui.ModalSpec{Width: 440}, func() {
 		ui.Column(c).Gap(16).Children(func() {
 			ui.Wrap(c, fmt.Sprintf("Delete %s and all its contents?", a.folders.path(editor.Folder)))
 			if workspace.RecycleBin != nil {
