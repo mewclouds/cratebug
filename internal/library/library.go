@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"cratebug-viva/internal/modtype"
-	"cratebug-viva/internal/pakbridge"
+	"cratebug-viva/internal/pakinspect"
 )
 
 type Entry struct {
@@ -56,7 +56,7 @@ type Snapshot struct {
 	Entries            []Entry
 	Folders            []string
 	CharacterFetchedAt time.Time
-	// InspectionNote is set when Pakvals could not inspect (wholly or
+	// InspectionNote is set when inspection could not run (wholly or
 	// partly); entries then carry their discovered state unaudited.
 	InspectionNote      string
 	ConflictGroups      []ConflictGroup
@@ -235,8 +235,8 @@ func Discover(ctx context.Context, root string) (Snapshot, error) {
 	return result, nil
 }
 
-func applyInspection(snapshot Snapshot, report pakbridge.Report, characters modtype.CharacterTable) (Snapshot, error) {
-	// Pakvals returns one report for files with the same folder and stem.
+func applyInspection(snapshot Snapshot, report pakinspect.Report, characters modtype.CharacterTable) (Snapshot, error) {
+	// Inspection returns one report for files with the same folder and stem.
 	groupKeyOf := func(item Entry) string {
 		return item.Folder + "\x00" + strings.ToLower(item.Name)
 	}
@@ -249,7 +249,7 @@ func applyInspection(snapshot Snapshot, report pakbridge.Report, characters modt
 			pathToGroup[strings.ToLower(filepath.Clean(path))] = key
 		}
 	}
-	byGroup := map[string]pakbridge.Bundle{}
+	byGroup := map[string]pakinspect.Bundle{}
 	seen := map[string]bool{}
 	for _, bundle := range report.Bundles {
 		key := ""
@@ -281,26 +281,26 @@ func applyInspection(snapshot Snapshot, report pakbridge.Report, characters modt
 		item := &snapshot.Entries[index]
 		for _, path := range item.Files {
 			if rejected[strings.ToLower(filepath.Clean(path))] && item.Issue == "" {
-				item.Issue = "Pakvals couldn't read one of this mod's files."
+				item.Issue = "Cratebug couldn't read one of this mod's files."
 				break
 			}
 		}
 		bundle, ok := byGroup[groupKeyOf(*item)]
 		if !ok {
 			if item.Issue == "" && snapshot.InspectionNote == "" {
-				item.Issue = "Pakvals couldn't check this mod."
+				item.Issue = "Cratebug couldn't check this mod."
 			}
 			continue
 		}
-		item.Classic = bundle.Format == pakbridge.FormatPak
+		item.Classic = bundle.Format == pakinspect.FormatPak
 		if groupSize[groupKeyOf(*item)] == 1 {
 			item.Enabled = bundle.Enabled
 		}
-		item.Incomplete = bundle.Status == pakbridge.StatusIncomplete
-		item.Ambiguous = item.Ambiguous || bundle.Status == pakbridge.StatusAmbiguous
+		item.Incomplete = bundle.Status == pakinspect.StatusIncomplete
+		item.Ambiguous = item.Ambiguous || bundle.Status == pakinspect.StatusAmbiguous
 		item.Encrypted = bundle.IoStoreEncrypted != nil && *bundle.IoStoreEncrypted
 		switch bundle.Status {
-		case pakbridge.StatusIncomplete:
+		case pakinspect.StatusIncomplete:
 			var missing []string
 			if len(bundle.Files.Pak) == 0 {
 				missing = append(missing, "PAK")
@@ -312,19 +312,19 @@ func applyInspection(snapshot Snapshot, report pakbridge.Report, characters modt
 				missing = append(missing, "UCAS")
 			}
 			item.Issue = "Missing files: " + strings.Join(missing, ", ") + "."
-		case pakbridge.StatusAmbiguous:
+		case pakinspect.StatusAmbiguous:
 			if groupSize[groupKeyOf(*item)] == 1 {
 				item.Issue = "Several files match this mod."
 			}
-		case pakbridge.StatusUnknown:
+		case pakinspect.StatusUnknown:
 			item.Issue = "Unknown mod format."
-		case pakbridge.StatusError:
-			item.Issue = "Pakvals couldn't read this mod."
+		case pakinspect.StatusError:
+			item.Issue = "Cratebug couldn't read this mod."
 			if len(bundle.Issues) > 0 && bundle.Issues[0].Message != "" {
 				item.Issue += " " + bundle.Issues[0].Message
 			}
 		}
-		item.PathsComplete = bundle.Status == pakbridge.StatusInspected && bundle.PakPaths != nil && (item.Classic || bundle.IoStorePaths != nil)
+		item.PathsComplete = bundle.Status == pakinspect.StatusInspected && bundle.PakPaths != nil && (item.Classic || bundle.IoStorePaths != nil)
 		if bundle.PakPaths != nil || bundle.IoStorePaths != nil {
 			paths := make([]string, 0, len(bundle.PakPaths)+len(bundle.IoStorePaths))
 			for _, listing := range [][]string{bundle.PakPaths, bundle.IoStorePaths} {

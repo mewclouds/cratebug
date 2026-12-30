@@ -1553,7 +1553,7 @@ func TestExtractZip(t *testing.T) {
 	if err := os.MkdirAll(payload, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	files := map[string]string{"cratebug.exe": "program", "Pakvals/Pakvals.dll": "library"}
+	files := map[string]string{"cratebug.exe": "program", "assets/extra.dll": "library"}
 	writeZip(t, filepath.Join(folder, "update.zip"), files)
 	if err := extractZip(filepath.Join(folder, "update.zip"), payload); err != nil {
 		t.Fatal(err)
@@ -1577,11 +1577,11 @@ func TestSwapPayload(t *testing.T) {
 	writeTestFile(t, dir, "cratebug.exe", "old")
 	writeTestFile(t, dir, "notes.txt", "keep")
 	writeTestFile(t, payload, "cratebug.exe", "new")
-	writeTestFile(t, payload, "Pakvals/Pakvals.dll", "library")
+	writeTestFile(t, payload, "assets/extra.dll", "library")
 	if err := swapPayload(payload, dir); err != nil {
 		t.Fatal(err)
 	}
-	for name, content := range map[string]string{"cratebug.exe": "new", "cratebug.exe" + oldSuffix: "old", "notes.txt": "keep", "Pakvals/Pakvals.dll": "library"} {
+	for name, content := range map[string]string{"cratebug.exe": "new", "cratebug.exe" + oldSuffix: "old", "notes.txt": "keep", "assets/extra.dll": "library"} {
 		if got := readTestFile(t, dir, name); got != content {
 			t.Fatalf("%s is %q, want %q", name, got, content)
 		}
@@ -1600,9 +1600,9 @@ func TestSwapPayload(t *testing.T) {
 func TestSwapPayloadLeavesTheFolderUntouchedWhenItFails(t *testing.T) {
 	dir, payload := t.TempDir(), t.TempDir()
 	writeTestFile(t, dir, "cratebug.exe", "old")
-	writeTestFile(t, dir, "Pakvals", "a file where a folder should go")
+	writeTestFile(t, dir, "assets", "a file where a folder should go")
 	writeTestFile(t, payload, "A.txt", "first")
-	writeTestFile(t, payload, "Pakvals/Pakvals.dll", "library")
+	writeTestFile(t, payload, "assets/extra.dll", "library")
 	if err := swapPayload(payload, dir); err == nil {
 		t.Fatal("a blocked folder was accepted")
 	}
@@ -1617,5 +1617,39 @@ func TestSwapPayloadLeavesTheFolderUntouchedWhenItFails(t *testing.T) {
 		if strings.HasSuffix(entry.Name(), newSuffix) || strings.HasSuffix(entry.Name(), oldSuffix) || entry.Name() == "A.txt" {
 			t.Fatalf("%s was left behind", entry.Name())
 		}
+	}
+}
+
+func TestRemoveRetiredFiles(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range retiredFiles {
+		writeTestFile(t, dir, name, "old")
+	}
+	for _, keep := range []string{"cratebug.exe", "LICENSE", "notes.txt", "Pakvals-custom.txt"} {
+		writeTestFile(t, dir, keep, "keep")
+	}
+	if left := removeRetiredFiles(dir); left != 0 {
+		t.Fatalf("left = %d, want 0", left)
+	}
+	for _, name := range retiredFiles {
+		if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+			t.Fatalf("%s was not removed: %v", name, err)
+		}
+	}
+	for _, keep := range []string{"cratebug.exe", "LICENSE", "notes.txt", "Pakvals-custom.txt"} {
+		if got := readTestFile(t, dir, keep); got != "keep" {
+			t.Fatalf("%s changed to %q", keep, got)
+		}
+	}
+
+	dirWithFolder := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dirWithFolder, "Pakvals.exe"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if left := removeRetiredFiles(dirWithFolder); left != 0 {
+		t.Fatalf("left = %d, want 0 when skipping a directory", left)
+	}
+	if info, err := os.Stat(filepath.Join(dirWithFolder, "Pakvals.exe")); err != nil || !info.IsDir() {
+		t.Fatalf("directory named Pakvals.exe was removed: %v", err)
 	}
 }

@@ -4,7 +4,6 @@ SetCompressor /SOLID lzma
 
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
-!include "WordFunc.nsh"
 !include "FileFunc.nsh"
 
 !ifndef VERSION
@@ -12,12 +11,6 @@ SetCompressor /SOLID lzma
 !endif
 !ifndef STAGE
   !error "Pass /DSTAGE=<folder holding the program files>"
-!endif
-!ifndef RUNTIME
-  !error "Pass /DRUNTIME=<.NET runtime installer>"
-!endif
-!ifndef RUNTIME_VERSION
-  !error "Pass /DRUNTIME_VERSION=x.y.z"
 !endif
 !ifndef OUT
   !error "Pass /DOUT=<installer path>"
@@ -29,9 +22,6 @@ SetCompressor /SOLID lzma
 !define APP_ICON "cratebug.ico"
 !define APP_KEY "Software\Cratebug"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Cratebug"
-!define DOTNET_ROOT "SOFTWARE\dotnet\Setup\InstalledVersions\x64"
-!define DOTNET_KEY "${DOTNET_ROOT}\sharedfx\Microsoft.NETCore.App"
-!define RUNTIME_MINIMUM "10.0.0"
 
 Name "${APP_NAME} ${VERSION}"
 OutFile "${OUT}"
@@ -69,13 +59,15 @@ Section "${APP_NAME}" SecMain
   SetOutPath "$INSTDIR"
   File "${STAGE}\${APP_EXE}"
   File "${STAGE}\${APP_ICON}"
-  File "${STAGE}\Pakvals.exe"
-  File "${STAGE}\Pakvals.dll"
-  File "${STAGE}\Pakvals.deps.json"
-  File "${STAGE}\Pakvals.runtimeconfig.json"
   File "${STAGE}\LICENSE"
-  File "${STAGE}\Pakvals-LICENSE"
-  File "${STAGE}\Pakvals-NOTICE.md"
+
+  ; Remove leftover Pakvals worker files from older releases.
+  Delete "$INSTDIR\Pakvals.exe"
+  Delete "$INSTDIR\Pakvals.dll"
+  Delete "$INSTDIR\Pakvals.deps.json"
+  Delete "$INSTDIR\Pakvals.runtimeconfig.json"
+  Delete "$INSTDIR\Pakvals-LICENSE"
+  Delete "$INSTDIR\Pakvals-NOTICE.md"
 
   CreateDirectory "$SMPROGRAMS\Cratebug"
   CreateShortcut "$SMPROGRAMS\Cratebug\Cratebug.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_ICON}"
@@ -95,8 +87,6 @@ Section "${APP_NAME}" SecMain
   IntFmt $0 "0x%08X" $0
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "EstimatedSize" "$0"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
-
-  Call EnsureRuntime
 SectionEnd
 
 Section "Uninstall"
@@ -126,97 +116,6 @@ SectionEnd
 
 Function CreateDesktopShortcut
   CreateShortcut "$DESKTOP\Cratebug.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_ICON}"
-FunctionEnd
-
-; Sets $0 to 1 when a registered x64 runtime has its required files.
-Function HasRuntime
-  ; The x64 runtime can be registered in the 32-bit registry view.
-  SetRegView 32
-  Call HasRuntimeInView
-  ${If} $0 = 0
-    SetRegView 64
-    Call HasRuntimeInView
-    SetRegView 32
-  ${EndIf}
-FunctionEnd
-
-!macro CheckRuntime hive
-  ReadRegStr $4 ${hive} "${DOTNET_ROOT}" "InstallLocation"
-  ${If} $4 == ""
-    StrCpy $4 "$PROGRAMFILES64\dotnet"
-  ${EndIf}
-  ClearErrors
-  StrCpy $1 0
-  ${Do}
-    EnumRegValue $2 ${hive} "${DOTNET_KEY}" $1
-    ${If} ${Errors}
-      ${Break}
-    ${EndIf}
-    ${VersionCompare} "$2" "${RUNTIME_MINIMUM}" $3
-    ${If} $3 != 2
-      ; An uninstall can leave the version registered and the folder partially populated.
-      StrCpy $3 "$4\shared\Microsoft.NETCore.App\$2"
-      ${If} ${FileExists} "$3\Microsoft.NETCore.App.deps.json"
-      ${AndIf} ${FileExists} "$3\coreclr.dll"
-      ${AndIf} ${FileExists} "$3\hostpolicy.dll"
-      ${AndIf} ${FileExists} "$3\System.Private.CoreLib.dll"
-        StrCpy $0 1
-        ${Break}
-      ${EndIf}
-    ${EndIf}
-    IntOp $1 $1 + 1
-  ${Loop}
-!macroend
-
-Function HasRuntimeInView
-  Push $1
-  Push $2
-  Push $3
-  Push $4
-  StrCpy $0 0
-  !insertmacro CheckRuntime HKLM
-  ${If} $0 = 0
-    !insertmacro CheckRuntime HKCU
-  ${EndIf}
-  Pop $4
-  Pop $3
-  Pop $2
-  Pop $1
-FunctionEnd
-
-Function EnsureRuntime
-  Call HasRuntime
-  ${If} $0 = 1
-    DetailPrint "The .NET runtime is already installed."
-    Return
-  ${EndIf}
-  MessageBox MB_YESNO|MB_ICONQUESTION "${APP_NAME} needs the .NET ${RUNTIME_MINIMUM} runtime to inspect mods.$\n$\nInstall it now? Windows will ask for administrator rights." /SD IDYES IDNO done
-  SetOutPath "$TEMP"
-  File /oname=dotnet-runtime.exe "${RUNTIME}"
-  DetailPrint "Installing the .NET ${RUNTIME_VERSION} runtime..."
-  ExecShellWait "runas" "$TEMP\dotnet-runtime.exe" "/install /quiet /norestart"
-  ${If} ${Errors}
-    Goto missing
-  ${EndIf}
-  StrCpy $1 0
-  ${Do}
-    Call HasRuntime
-    ${If} $0 = 1
-      ${Break}
-    ${EndIf}
-    IntOp $1 $1 + 1
-    ${If} $1 > 60
-      ${Break}
-    ${EndIf}
-    Sleep 1000
-  ${Loop}
-  ${If} $0 = 1
-    DetailPrint "The .NET runtime is installed."
-    Return
-  ${EndIf}
-  missing:
-  MessageBox MB_OK|MB_ICONEXCLAMATION "The .NET runtime was not installed. ${APP_NAME} will list mods by file name until it is installed." /SD IDOK
-  done:
 FunctionEnd
 
 Function un.onInit

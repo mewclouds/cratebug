@@ -2,7 +2,6 @@ package library
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -14,18 +13,16 @@ import (
 	"time"
 
 	"cratebug-viva/internal/modtype"
-	"cratebug-viva/internal/pakbridge"
+	"cratebug-viva/internal/pakinspect"
 )
 
-func workerPath() (string, error) {
-	return pakbridge.LocateWorker()
-}
+var inspectBundles = pakinspect.Inspect
 
 // Include the absolute folder in the key to keep reports separate across libraries.
 var inspectCache = struct {
 	sync.Mutex
-	bundles map[string]pakbridge.Bundle
-}{bundles: map[string]pakbridge.Bundle{}}
+	bundles map[string]pakinspect.Bundle
+}{bundles: map[string]pakinspect.Bundle{}}
 
 func bundleGroupKey(files []string) string {
 	sorted := append([]string{}, files...)
@@ -71,7 +68,7 @@ func entryGroups(entries []Entry) []*bundleGroup {
 	return groups
 }
 
-// Scan falls back to filenames when Pakvals can't inspect the mods.
+// Scan falls back to filenames when Cratebug can't inspect the mods.
 func Scan(ctx context.Context, root, characterCache string) (Snapshot, error) {
 	snapshot, err := Discover(ctx, root)
 	if err != nil || len(snapshot.Entries) == 0 {
@@ -80,7 +77,7 @@ func Scan(ctx context.Context, root, characterCache string) (Snapshot, error) {
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	groups := entryGroups(snapshot.Entries)
-	merged := make([]pakbridge.Bundle, 0, len(groups))
+	merged := make([]pakinspect.Bundle, 0, len(groups))
 	misses := map[string]*bundleGroup{}
 	var missFiles []string
 	inspectCache.Lock()
@@ -93,29 +90,26 @@ func Scan(ctx context.Context, root, characterCache string) (Snapshot, error) {
 		}
 	}
 	inspectCache.Unlock()
-	var rejected []pakbridge.Issue
+	var rejected []pakinspect.Issue
 	if len(missFiles) > 0 {
 		bundles, inspectRejected, inspectErr := inspectMisses(ctx, missFiles)
 		if inspectErr != nil {
 			log.Printf("mod inspection: %v", inspectErr)
-			snapshot.InspectionNote = "Some mod details are unavailable. Check Pakvals and rescan."
-			if errors.Is(inspectErr, os.ErrNotExist) {
-				snapshot.InspectionNote = "Cratebug couldn't find Pakvals. Put it beside Cratebug and rescan."
-			}
+			snapshot.InspectionNote = "Some mod details are unavailable. Rescan your library."
 		} else {
 			rejected = inspectRejected
 			if fresh, matched := matchGroups(misses, bundles); matched {
 				inspectCache.Lock()
 				for id, bundle := range fresh {
 					// Retry read failures on the next scan.
-					if bundle.Status != pakbridge.StatusError {
+					if bundle.Status != pakinspect.StatusError {
 						inspectCache.bundles[bundleGroupKey(misses[id].files)] = bundle
 					}
 				}
 				inspectCache.Unlock()
 				merged = append(merged, bundles...)
 			} else {
-				snapshot.InspectionNote = "Pakvals returned details for different mods. Rescan your library."
+				snapshot.InspectionNote = "Cratebug returned details for different mods. Rescan your library."
 			}
 		}
 	}
@@ -123,39 +117,27 @@ func Scan(ctx context.Context, root, characterCache string) (Snapshot, error) {
 	if cached {
 		snapshot.CharacterFetchedAt = characters.FetchedAt
 	}
-	return applyInspection(snapshot, pakbridge.Report{Bundles: merged, RejectedFiles: rejected}, characters)
+	return applyInspection(snapshot, pakinspect.Report{Bundles: merged, RejectedFiles: rejected}, characters)
 }
 
-func inspectMisses(ctx context.Context, files []string) ([]pakbridge.Bundle, []pakbridge.Issue, error) {
-	executable, err := workerPath()
+func inspectMisses(ctx context.Context, files []string) ([]pakinspect.Bundle, []pakinspect.Issue, error) {
+	report, err := inspectBundles(ctx, files)
 	if err != nil {
-		return nil, nil, err
-	}
-	worker, err := pakbridge.Start(ctx, executable)
-	if err != nil {
-		return nil, nil, fmt.Errorf("start Pakvals: %w", err)
-	}
-	report, inspectErr := worker.Inspect(ctx, files)
-	closeErr := worker.Close()
-	if inspectErr != nil {
-		return nil, nil, fmt.Errorf("inspect mod library: %w", errors.Join(inspectErr, closeErr))
-	}
-	if closeErr != nil {
-		return nil, nil, fmt.Errorf("stop Pakvals: %w", closeErr)
+		return nil, nil, fmt.Errorf("inspect mod library: %w", err)
 	}
 	return report.Bundles, report.RejectedFiles, nil
 }
 
-// matchGroups maps fresh Pakvals bundles back to the bundle groups they were
+// matchGroups maps fresh inspection bundles back to the bundle groups they were
 // sent from, requiring an exact file-set match per group.
-func matchGroups(wanted map[string]*bundleGroup, bundles []pakbridge.Bundle) (map[string]pakbridge.Bundle, bool) {
+func matchGroups(wanted map[string]*bundleGroup, bundles []pakinspect.Bundle) (map[string]pakinspect.Bundle, bool) {
 	ids := map[string]string{}
 	for id, group := range wanted {
 		for _, path := range group.files {
 			ids[strings.ToLower(filepath.Clean(path))] = id
 		}
 	}
-	matched := map[string]pakbridge.Bundle{}
+	matched := map[string]pakinspect.Bundle{}
 	seen := map[string]bool{}
 	for _, bundle := range bundles {
 		id := ""

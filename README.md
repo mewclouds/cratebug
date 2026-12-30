@@ -16,8 +16,8 @@
 
 Download the latest release from [GitHub Releases](https://github.com/mewclouds/cratebug/releases/latest).
 
-- Run the installer if you want the easy setup. It installs Cratebug alongside Pakvals and offers to install the .NET 10 x64 runtime if your PC does not have it yet.
-- Unzip the portable build if you prefer no installer. Keep `Pakvals.exe` and its supporting files next to `cratebug.exe`, and install the [.NET 10 x64 runtime](https://dotnet.microsoft.com/download/dotnet/10.0) so Cratebug can inspect mods and check conflicts. Without Pakvals, Cratebug lists mods by file name.
+- Run the installer if you want the easy setup.
+- Unzip the portable build and run `cratebug.exe` if you prefer no installer.
 
 Open Settings, go to Library, and choose Steam or Epic to find your `~mods` folder automatically. You can also click Browse… to pick a folder yourself.
 
@@ -32,7 +32,7 @@ Once mods are in your library, you can organize them however you like.
 - Flip a mod on or off from its row switch. That is the only change that runs right away without a review step.
 - Group mods in nested folders with drag and drop, add tags, press `Ctrl+K` to search, and filter or sort the list.
 - Right-click any mod to edit, disable, delete, or open it in File Explorer. Select multiple mods to edit them together.
-- Cratebug matches hero and skin portraits automatically when Pakvals inspects a mod, and puts a lock badge on encrypted containers.
+- Cratebug matches hero and skin portraits automatically when it inspects a mod, and puts a lock badge on encrypted containers.
 
 ## Install from Nexus Mods
 
@@ -54,4 +54,4 @@ Open Settings and go to Appearance to switch between Dark, Light, and System mod
 
 ## More info
 
-Cratebug is licensed under the [MIT License](LICENSE). The bundled Pakvals worker is GPL-3.0, and its license files ship next to the app. You can also read how to [build from source](GETTING_STARTED.md), how [themes](THEMES.md) work, and where the [hero portraits](assets/CREDITS.md) come from.
+Cratebug is licensed under the [MIT License](LICENSE). You can also read how to [build from source](GETTING_STARTED.md), how [themes](THEMES.md) work, and where the [hero portraits](assets/CREDITS.md) come from.

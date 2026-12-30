@@ -3,6 +3,7 @@ package library
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,7 +11,8 @@ import (
 	"time"
 
 	"cratebug-viva/internal/modtype"
-	"cratebug-viva/internal/pakbridge"
+	"cratebug-viva/internal/pakinspect"
+	"cratebug-viva/internal/pakinspect/paktest"
 )
 
 func TestApplyInspection(t *testing.T) {
@@ -19,9 +21,9 @@ func TestApplyInspection(t *testing.T) {
 	utoc := filepath.Join(root, "skin.utoc")
 	ucas := filepath.Join(root, "skin.ucas")
 	snapshot := Snapshot{Entries: []Entry{{Name: "skin", Files: []string{pak, utoc, ucas}, Category: "Uncategorized"}}}
-	report := pakbridge.Report{Bundles: []pakbridge.Bundle{{Format: pakbridge.FormatIoStore, Status: pakbridge.StatusInspected, Category: "Mesh", Primary: "skin.pak", Enabled: true,
-		Files:    pakbridge.BundleFiles{Pak: []string{pak}, Utoc: []string{utoc}, Ucas: []string{ucas}},
-		PakPaths: []string{}, IoStorePaths: []string{`Marvel\Content\Marvel\Characters\1054\1054301\Meshes\SK_1054.uasset`}}}, RejectedFiles: []pakbridge.Issue{}}
+	report := pakinspect.Report{Bundles: []pakinspect.Bundle{{Format: pakinspect.FormatIoStore, Status: pakinspect.StatusInspected, Category: "Mesh", Primary: "skin.pak", Enabled: true,
+		Files:    pakinspect.BundleFiles{Pak: []string{pak}, Utoc: []string{utoc}, Ucas: []string{ucas}},
+		PakPaths: []string{}, IoStorePaths: []string{`Marvel\Content\Marvel\Characters\1054\1054301\Meshes\SK_1054.uasset`}}}, RejectedFiles: []pakinspect.Issue{}}
 	result, err := applyInspection(snapshot, report, testCharacters())
 	if err != nil {
 		t.Fatal(err)
@@ -30,9 +32,9 @@ func TestApplyInspection(t *testing.T) {
 		t.Fatalf("classification: %+v", result.Entries[0])
 	}
 
-	report.Bundles[0].Status = pakbridge.StatusError
+	report.Bundles[0].Status = pakinspect.StatusError
 	report.Bundles[0].Category = "Unknown"
-	report.Bundles[0].Issues = []pakbridge.Issue{{Message: "Failed to read UTOC"}}
+	report.Bundles[0].Issues = []pakinspect.Issue{{Message: "Failed to read UTOC"}}
 	report.Bundles[0].IoStorePaths = nil
 	result, err = applyInspection(Snapshot{Entries: []Entry{{Name: "skin", Files: []string{pak, utoc, ucas}, Category: "Uncategorized"}}}, report, testCharacters())
 	if err != nil {
@@ -45,10 +47,10 @@ func TestApplyInspection(t *testing.T) {
 	report.Bundles[0].Files.Ucas = nil
 	degraded, err := applyInspection(snapshot, report, testCharacters())
 	if err != nil {
-		t.Fatalf("partial worker result failed the scan: %v", err)
+		t.Fatalf("partial inspection result failed the scan: %v", err)
 	}
 	if !strings.Contains(degraded.Entries[0].Issue, "Failed to read UTOC") {
-		t.Fatalf("partial worker result was not reported on the entry: %+v", degraded.Entries[0])
+		t.Fatalf("partial inspection result was not reported on the entry: %+v", degraded.Entries[0])
 	}
 
 	// Only IoStore container encryption counts. A routinely encrypted
@@ -58,17 +60,17 @@ func TestApplyInspection(t *testing.T) {
 	falseValue, trueValue := false, true
 	for _, tc := range []struct {
 		name     string
-		format   pakbridge.Format
+		format   pakinspect.Format
 		ioStore  *bool
 		pakIndex *bool
 		want     bool
 	}{
-		{"pak index only does not count", pakbridge.FormatIoStore, &falseValue, &trueValue, false},
-		{"io store container counts", pakbridge.FormatIoStore, &trueValue, &trueValue, true},
-		{"classic pak never counts", pakbridge.FormatPak, nil, &trueValue, false},
+		{"pak index only does not count", pakinspect.FormatIoStore, &falseValue, &trueValue, false},
+		{"io store container counts", pakinspect.FormatIoStore, &trueValue, &trueValue, true},
+		{"classic pak never counts", pakinspect.FormatPak, nil, &trueValue, false},
 	} {
 		report.Bundles[0].Format = tc.format
-		report.Bundles[0].Status = pakbridge.StatusInspected
+		report.Bundles[0].Status = pakinspect.StatusInspected
 		report.Bundles[0].Category = "Mesh"
 		report.Bundles[0].Issues = nil
 		report.Bundles[0].Files.Ucas = []string{ucas}
@@ -93,11 +95,8 @@ func testCharacters() modtype.CharacterTable {
 	}
 }
 
-func TestScanRealPakvalsFixtures(t *testing.T) {
-	fixtures := os.Getenv("PAKVALS_FIXTURES")
-	if fixtures == "" || os.Getenv("PAKVALS_EXE") == "" {
-		t.Skip("set PAKVALS_EXE and PAKVALS_FIXTURES")
-	}
+func TestScanFixtures(t *testing.T) {
+	fixtures := paktest.WriteFixtureSuite(t)
 	cache := filepath.Join(t.TempDir(), "character-ids.json")
 	data, err := json.Marshal(testCharacters())
 	if err != nil {
@@ -158,10 +157,7 @@ func TestBundleCacheKeyIsScopedToTheLibraryRoot(t *testing.T) {
 }
 
 func TestScanServesUnchangedBundlesFromCache(t *testing.T) {
-	fixtures := os.Getenv("PAKVALS_FIXTURES")
-	if fixtures == "" || os.Getenv("PAKVALS_EXE") == "" {
-		t.Skip("set PAKVALS_EXE and PAKVALS_FIXTURES")
-	}
+	fixtures := paktest.WriteFixtureSuite(t)
 	cache := filepath.Join(t.TempDir(), "character-ids.json")
 	data, err := json.Marshal(testCharacters())
 	if err != nil {
@@ -175,13 +171,17 @@ func TestScanServesUnchangedBundlesFromCache(t *testing.T) {
 	if err != nil || len(first.Entries) != 1 || !first.Entries[0].Incomplete {
 		t.Fatalf("first scan: %+v, %v", first.Entries, err)
 	}
-	// Unchanged bundles come from the cache, so no worker is started.
-	t.Setenv("PAKVALS_EXE", filepath.Join(t.TempDir(), "missing-pakvals"))
+	// Unchanged bundles come from the cache, so inspectBundles is not called again.
+	saved := inspectBundles
+	t.Cleanup(func() { inspectBundles = saved })
+	inspectBundles = func(context.Context, []string) (pakinspect.Report, error) {
+		return pakinspect.Report{}, errors.New("unexpected inspection call")
+	}
 	second, err := Scan(context.Background(), root, cache)
 	if err != nil {
-		t.Fatalf("cached rescan started a worker: %v", err)
+		t.Fatalf("cached rescan failed: %v", err)
 	}
-	if len(second.Entries) != 1 || !second.Entries[0].Incomplete {
-		t.Fatalf("cached rescan: %+v", second.Entries)
+	if second.InspectionNote != "" || len(second.Entries) != 1 || !second.Entries[0].Incomplete {
+		t.Fatalf("cached rescan: %+v (%q)", second.Entries, second.InspectionNote)
 	}
 }

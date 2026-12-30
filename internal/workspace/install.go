@@ -17,7 +17,7 @@ import (
 	"cratebug-viva/internal/gamerun"
 	"cratebug-viva/internal/library"
 	"cratebug-viva/internal/modtype"
-	"cratebug-viva/internal/pakbridge"
+	"cratebug-viva/internal/pakinspect"
 
 	"github.com/mholt/archives"
 )
@@ -36,7 +36,7 @@ type Bundle struct {
 	Name       string
 	Files      []string
 	Incomplete bool
-	// Identity from Pakvals inspection (see InspectBundles); empty when
+	// Identity from bundle inspection (see InspectBundles); empty when
 	// inspection was unavailable. Portrait/Hero are portrait asset keys.
 	Portrait string
 	Hero     string
@@ -456,7 +456,7 @@ func (r installReader) Read(data []byte) (int, error) {
 	return r.reader.Read(data)
 }
 
-// InspectBundles fills in preview details when Pakvals can read the files.
+// InspectBundles fills in preview details when Cratebug can read the files.
 func InspectBundles(ctx context.Context, bundles []Bundle, characterCache string) error {
 	owner := map[string]int{}
 	var files []string
@@ -519,21 +519,9 @@ func InspectBundles(ctx context.Context, bundles []Bundle, characterCache string
 	if len(files) == 0 {
 		return nil
 	}
-	executable, err := pakbridge.LocateWorker()
-	if err != nil {
-		return err
-	}
-	worker, err := pakbridge.Start(ctx, executable)
-	if err != nil {
-		return err
-	}
-	report, inspectErr := worker.Inspect(ctx, files)
-	closeErr := worker.Close()
+	report, inspectErr := pakinspect.Inspect(ctx, files)
 	if inspectErr != nil {
 		return inspectErr
-	}
-	if closeErr != nil {
-		return closeErr
 	}
 	table, _ := modtype.CachedCharacterTable(characterCache)
 	for _, bundle := range report.Bundles {

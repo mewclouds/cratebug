@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"cratebug-viva/internal/pakinspect/paktest"
 	"cratebug-viva/internal/workspace"
 
 	vapp "github.com/vivaui/viva/app"
@@ -67,11 +68,8 @@ func TestFolderHeadingCreatesInsideSelectedFolder(t *testing.T) {
 	}
 }
 
-func TestWorkspaceWithPakvals(t *testing.T) {
-	fixtures := os.Getenv("PAKVALS_FIXTURES")
-	if fixtures == "" || os.Getenv("PAKVALS_EXE") == "" {
-		t.Skip("set PAKVALS_EXE and PAKVALS_FIXTURES")
-	}
+func TestWorkspaceWithInspection(t *testing.T) {
+	fixtures := paktest.WriteFixtureSuite(t)
 	a, driver := open(t)
 	a.scan(t.TempDir(), false)
 	if err := driver.Paint(); err != nil {

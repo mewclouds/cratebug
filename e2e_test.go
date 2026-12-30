@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"cratebug-viva/internal/pakinspect/paktest"
+
 	vapp "github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/headless"
@@ -110,13 +112,12 @@ func (e *e2e) apply(button string) {
 	e.click("Done")
 }
 
-func testPakvalsFixtures(t *testing.T) string {
+func testFixtures(t *testing.T) string {
 	t.Helper()
-	root := os.Getenv("PAKVALS_FIXTURES")
-	if root == "" || os.Getenv("PAKVALS_EXE") == "" {
-		t.Skip("set PAKVALS_EXE and PAKVALS_FIXTURES")
+	if root := os.Getenv("CRATEBUG_FIXTURES"); root != "" {
+		return root
 	}
-	return root
+	return paktest.WriteFixtureSuite(t)
 }
 
 func fixtureFiles(t *testing.T, folder string) []string {
@@ -135,7 +136,7 @@ func fixtureFiles(t *testing.T, folder string) []string {
 }
 
 func TestE2EReadOnlyLibrary(t *testing.T) {
-	root := testPakvalsFixtures(t)
+	root := testFixtures(t)
 	e := newE2E(t)
 	e.browse(root)
 	e.ready()
@@ -147,7 +148,7 @@ func TestE2EReadOnlyLibrary(t *testing.T) {
 	statuses := map[string]string{
 		"01-complete": "", "02-missing-ucas": "Missing files: UCAS", "03-missing-utoc": "Missing files: UTOC",
 		"04-missing-pak": "Missing files: PAK", "05-pak-only": "Unknown mod format", "06-utoc-only": "Missing files: PAK, UCAS",
-		"07-disabled": "", "08-ambiguous": "Several PAK files", "09-classic": "", "10-encrypted": "", "11-corrupt": "Pakvals couldn't read",
+		"07-disabled": "", "08-ambiguous": "Several PAK files", "09-classic": "", "10-encrypted": "", "11-corrupt": "Cratebug couldn't read",
 	}
 	for _, mod := range e.a.mods {
 		entry := e.a.entries[mod.ID]
@@ -182,8 +183,7 @@ func TestE2EReadOnlyLibrary(t *testing.T) {
 }
 
 func TestE2EOpenFailuresAndRetry(t *testing.T) {
-	root := testPakvalsFixtures(t)
-	executable := os.Getenv("PAKVALS_EXE")
+	root := testFixtures(t)
 	e := newE2E(t)
 	e.browse(t.TempDir())
 	e.wait("Your library is empty")
@@ -197,31 +197,21 @@ func TestE2EOpenFailuresAndRetry(t *testing.T) {
 	}
 	e.browse(wrong)
 	e.wait("is not a folder")
-	t.Setenv("PAKVALS_EXE", filepath.Join(t.TempDir(), "missing-pakvals"))
-	// Scan a fresh copy: the shared in-process inspect cache would otherwise
-	// serve this fixture from an earlier test without starting a worker.
-	copied := t.TempDir()
-	for _, file := range fixtureFiles(t, filepath.Join(root, "01-complete")) {
-		copyBundleFile(t, file, filepath.Join(copied, filepath.Base(file)))
+	corrupt := t.TempDir()
+	for _, file := range fixtureFiles(t, filepath.Join(root, "11-corrupt")) {
+		copyBundleFile(t, file, filepath.Join(corrupt, filepath.Base(file)))
 	}
-	e.browse(copied)
-	// A missing worker degrades to filename-only discovery instead of
-	// failing the whole library; fixing the path and rescanning recovers.
-	e.wait("Cratebug couldn't find Pakvals")
+	e.browse(corrupt)
 	e.ready()
-	if len(e.a.mods) != 1 {
-		t.Fatalf("degraded scan: %d mods, want 1", len(e.a.mods))
+	if len(e.a.mods) != 1 || !strings.Contains(e.a.mods[0].InspectionIssue, "Cratebug couldn't read") {
+		t.Fatalf("corrupt scan: %+v", e.a.mods)
 	}
 	e.layout()
-	t.Setenv("PAKVALS_EXE", executable)
-	e.click("Rescan")
-	e.wait("Phoenix · Ice Phoenix")
-	e.ready()
-	t.Log("empty folder, missing folder, non-folder, missing Pakvals degrades then recovers on rescan")
+	t.Log("empty folder, missing folder, non-folder, corrupt mod degrades cleanly")
 }
 
 func TestE2EInstallReviewAndEdit(t *testing.T) {
-	root := testPakvalsFixtures(t)
+	root := testFixtures(t)
 	e := newE2E(t)
 	e.browseTemp()
 	flaro := fixtureFiles(t, filepath.Join(root, "01-complete"))
@@ -307,7 +297,7 @@ func TestE2EInstallReviewAndEdit(t *testing.T) {
 }
 
 func TestE2EWorkspaceFoldersAndSafety(t *testing.T) {
-	root := testPakvalsFixtures(t)
+	root := testFixtures(t)
 	e := newE2E(t)
 	e.browseTemp()
 	classic := fixtureFiles(t, filepath.Join(root, "09-classic"))
@@ -355,7 +345,7 @@ func TestE2EWorkspaceFoldersAndSafety(t *testing.T) {
 }
 
 func TestE2EUserLibrary(t *testing.T) {
-	root := testPakvalsFixtures(t)
+	root := testFixtures(t)
 	e := newE2E(t)
 	libraryDir := t.TempDir()
 	e.browse(libraryDir)
@@ -410,10 +400,9 @@ func fileDigest(t *testing.T, name string) string {
 }
 
 func TestE2ELibraryScale(t *testing.T) {
-	testPakvalsFixtures(t)
-	root := os.Getenv("PAKVALS_SCALE_FIXTURES")
+	root := os.Getenv("CRATEBUG_SCALE_FIXTURES")
 	if root == "" {
-		t.Skip("set PAKVALS_SCALE_FIXTURES to the 1,000-bundle benchmark library")
+		t.Skip("set CRATEBUG_SCALE_FIXTURES to the 1,000-bundle benchmark library")
 	}
 	t.Run("medium-100", func(t *testing.T) {
 		e := newE2E(t)

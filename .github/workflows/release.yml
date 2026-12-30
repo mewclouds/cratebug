@@ -84,11 +84,6 @@ jobs:
           Set-Content viva.toml $toml -NoNewline
           gofmt -w update.go
 
-      - name: Set up .NET for Pakvals
-        uses: actions/setup-dotnet@v6
-        with:
-          dotnet-version: '10.0.x'
-
       - name: Install NSIS
         shell: pwsh
         run: |
@@ -157,9 +152,9 @@ jobs:
           cat > "${RUNNER_TEMP}/notes.md" <<EOF
           Cratebug ${RELEASE_TAG}
 
-          Run the installer, or unzip the portable build and run \`cratebug.exe\`. The installer offers the .NET 10 runtime when it is missing.
+          Run the installer, or unzip the portable build and run \`cratebug.exe\`.
 
-          Cratebug is MIT licensed. The bundled Pakvals is GPL-3.0; see \`Pakvals-LICENSE\` and \`Pakvals-NOTICE.md\`.
+          Cratebug is MIT licensed.
           EOF
           echo "" >> "${RUNNER_TEMP}/notes.md"
           cat "${RUNNER_TEMP}/changelog.md" >> "${RUNNER_TEMP}/notes.md"

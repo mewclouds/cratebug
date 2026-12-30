@@ -18,6 +18,7 @@ import (
 	"cratebug-viva/internal/gamerun"
 	"cratebug-viva/internal/library"
 	"cratebug-viva/internal/modtype"
+	"cratebug-viva/internal/pakinspect/paktest"
 )
 
 func TestMain(m *testing.M) {
@@ -562,10 +563,7 @@ func TestCorruptTagsAreQuarantinedAndRecovered(t *testing.T) {
 }
 
 func TestInspectBundlesEnrichesIdentity(t *testing.T) {
-	executable, fixtures := os.Getenv("PAKVALS_EXE"), os.Getenv("PAKVALS_FIXTURES")
-	if executable == "" || fixtures == "" {
-		t.Skip("set PAKVALS_EXE and PAKVALS_FIXTURES")
-	}
+	fixtures := paktest.WriteFixtureSuite(t)
 	cache := filepath.Join(t.TempDir(), "character-ids.json")
 	table := modtype.CharacterTable{
 		FetchedAt:      time.Now(),

@@ -30,11 +30,6 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: Set up .NET for Pakvals
-        uses: actions/setup-dotnet@v6
-        with:
-          dotnet-version: '10.0.x'
-
       - name: Install NSIS
         shell: pwsh
         run: |

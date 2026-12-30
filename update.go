@@ -526,7 +526,33 @@ func executablePath() (string, error) {
 	return executable, nil
 }
 
-// removeOldFiles deletes the files the updater replaced, once the processes that held them are gone.
+var retiredFiles = []string{
+	"Pakvals.exe",
+	"Pakvals.dll",
+	"Pakvals.deps.json",
+	"Pakvals.runtimeconfig.json",
+	"Pakvals-LICENSE",
+	"Pakvals-NOTICE.md",
+}
+
+// removeRetiredFiles deletes known obsolete worker files left beside cratebug.exe.
+// It returns how many regular files could not be removed yet.
+func removeRetiredFiles(dir string) int {
+	left := 0
+	for _, name := range retiredFiles {
+		path := filepath.Join(dir, name)
+		info, err := os.Lstat(path)
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		if os.Remove(path) != nil {
+			left++
+		}
+	}
+	return left
+}
+
+// removeOldFiles deletes the files the updater replaced and retired worker files, once any process holding them exits.
 func removeOldFiles() {
 	executable, err := executablePath()
 	if err != nil {
@@ -538,7 +564,7 @@ func removeOldFiles() {
 		if err != nil {
 			return
 		}
-		left := 0
+		left := removeRetiredFiles(dir)
 		for _, entry := range entries {
 			if !entry.IsDir() && strings.HasSuffix(entry.Name(), oldSuffix) {
 				if os.Remove(filepath.Join(dir, entry.Name())) != nil {

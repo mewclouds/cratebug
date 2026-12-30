@@ -4,7 +4,7 @@ Cratebug manages Marvel Rivals mods on Windows. The desktop UI uses Go and [Viva
 
 ## Protect the mod library
 
-- Keep scans and Pakvals inspections read-only.
+- Keep scans and bundle inspections read-only.
 - Change only the library the user selected. Require a review before writes. The per-mod enable and disable switch is the only exception.
 - Send reviewed deletions to the Windows Recycle Bin. On a platform with no Recycle Bin, save recovery copies before deleting. Never modify installation sources.
 - Use fixtures or temporary directories for tests. Never point a test at the user's game folder.
@@ -63,7 +63,7 @@ In `main_test.go`, `open(t)` creates an app and driver with isolated settings. U
 | Review dialogs and file operations | `operations.go`, `workspace.go`, `internal/workspace/` |
 | Settings, saved preferences and portrait loading | `settings.go`, `scan.go` |
 | Library scans, conflicts and file watching | `scan.go`, `internal/library/`, `watcher.go` |
-| Pakvals process and protocol | `internal/pakbridge/` |
+| PAK and IoStore inspection | `internal/pakinspect/` |
 | Hero and skin lookup | `internal/modtype/` |
 | Shared controls, sizes and colors | `design.go`, `theme.go` |
 | Seasonal dates, effects and mascot | `seasonal.go`, `seasonal_decor.go`, `frost.go`, `particles.go`, `brand.go` |
@@ -138,7 +138,6 @@ See `$VIVA/docs/skills/building-with-viva/SKILL.md` and `$VIVA/examples/guides`.
 1. Tag the commit `v<version>` and push the tag, as in `v0.2.0`. The Release workflow stamps that version into the built app and the installer. Do not edit `appVersion` or `viva.toml` for a release.
 2. The workflow builds the installer and the portable ZIP, writes release notes from the Conventional Commits since the previous tag, and publishes the GitHub release. Run `go run ./cmd/changelog -from v0.1.6 -to HEAD` to preview those notes.
 3. Keep the ZIP named `cratebug-windows-amd64.zip`. The updater looks for it by name.
-4. To update Pakvals, pin the full commit SHA in `installer/build-pakvals.ps1`. Keep the worker compatible with protocol version 2.
 
 ## Commits
 

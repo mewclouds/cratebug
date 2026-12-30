@@ -1,7 +1,7 @@
-package pakbridge
+// Package pakinspect inspects Marvel Rivals PAK and IoStore bundles without modifying them.
+package pakinspect
 
-import "fmt"
-
+// Format identifies a bundle's container format.
 type Format string
 
 const (
@@ -9,6 +9,7 @@ const (
 	FormatIoStore Format = "iostore"
 )
 
+// Status summarizes the result of inspecting a bundle.
 type Status string
 
 const (
@@ -19,26 +20,13 @@ const (
 	StatusError      Status = "error"
 )
 
+// Report holds all inspected bundles and any unsupported input files.
 type Report struct {
 	Bundles       []Bundle `json:"bundles"`
 	RejectedFiles []Issue  `json:"rejected_files"`
 }
 
-func (r Report) validate() error {
-	if r.Bundles == nil || r.RejectedFiles == nil {
-		return fmt.Errorf("pakbridge: incomplete inspection response")
-	}
-	for _, bundle := range r.Bundles {
-		if bundle.Name == "" || bundle.Folder == "" || bundle.FormatEvidence == "" || bundle.Category == "" || bundle.Primary == "" ||
-			(bundle.Format != FormatPak && bundle.Format != FormatIoStore) ||
-			(bundle.Status != StatusInspected && bundle.Status != StatusIncomplete && bundle.Status != StatusAmbiguous && bundle.Status != StatusUnknown && bundle.Status != StatusError) ||
-			bundle.Files.Pak == nil || bundle.Files.Utoc == nil || bundle.Files.Ucas == nil || bundle.Issues == nil {
-			return fmt.Errorf("pakbridge: invalid bundle report for %q", bundle.Name)
-		}
-	}
-	return nil
-}
-
+// Bundle describes one grouped mod bundle and its read-only inspection output.
 type Bundle struct {
 	Name              string      `json:"name"`
 	Folder            string      `json:"folder"`
@@ -56,12 +44,14 @@ type Bundle struct {
 	Enabled           bool        `json:"enabled"`
 }
 
+// BundleFiles groups the supplied disk paths for a bundle by role.
 type BundleFiles struct {
 	Pak  []string `json:"pak"`
 	Utoc []string `json:"utoc"`
 	Ucas []string `json:"ucas"`
 }
 
+// Issue describes a bundle or input-file problem encountered during inspection.
 type Issue struct {
 	Code    string  `json:"code"`
 	Message string  `json:"message"`

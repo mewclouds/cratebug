@@ -11,6 +11,7 @@ import (
 	"cratebug-viva/internal/gamedetect"
 	"cratebug-viva/internal/library"
 	"cratebug-viva/internal/modtype"
+	"cratebug-viva/internal/pakinspect/paktest"
 
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
@@ -226,7 +227,7 @@ func TestBatchReportsCompletedFailedAndSkippedMods(t *testing.T) {
 	root := t.TempDir()
 	e.check(os.Mkdir(filepath.Join(root, "Other"), 0o700))
 	for _, file := range []string{"Cape.pak", "Gloves.pak", "Mask.pak", "Other/Cape.pak"} {
-		e.check(os.WriteFile(filepath.Join(root, file), []byte("mod"), 0o600))
+		paktest.WritePak(t, filepath.Join(root, file), []string{"Marvel/Content/WwiseAudio/Media/" + filepath.Base(file) + ".bnk"}, false)
 	}
 	e.browse(root)
 	e.ready()
