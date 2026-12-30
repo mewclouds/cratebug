@@ -42,7 +42,7 @@ shot "$tmp/settings-small.png"
 EOF
 ```
 
-`expect named` reports controls with no accessible name. `expect layout clean` reports clipped or overlapping text. Inspect both screenshots. Fix every failure before you open the app. Do not use `go tool viva dev` for visual checks. It can clip medium-weight text.
+`expect named` reports controls with no accessible name. `expect layout clean` reports clipped or overlapping text. Inspect both screenshots and fix every failure before opening the app. Do not use `go tool viva dev` for visual checks because it can clip medium-weight text.
 
 - `tree` lists controls. `texts` lists visible strings. Use a role to tell apart controls with the same name, as in `click "textfield:Search mods"`.
 - `wait MS` advances the clock. `drop X Y PATH...` drops files. `opendirectory PATH` answers the next folder picker. See `Serve` in Viva's `headless/control.go` for the full command list.
@@ -51,7 +51,7 @@ EOF
 
 Give each new rule a plain Go test. Use a driver test for timing or a sequence of interactions. Assert what the user sees, not pixel positions.
 
-In `main_test.go`, `open(t)` creates an app and driver with isolated settings. `click` presses a control by name. `shows` checks visible text. `advance` moves the clock in 100 ms steps.
+In `main_test.go`, `open(t)` creates an app and driver with isolated settings. Use `click` to press a control by name, `shows` to check visible text, and `advance` to move the clock in 100 ms steps.
 
 ## Source files
 
@@ -66,10 +66,10 @@ In `main_test.go`, `open(t)` creates an app and driver with isolated settings. `
 | Pakvals process and protocol | `internal/pakbridge/` |
 | Hero and skin lookup | `internal/modtype/` |
 | Shared controls, sizes and colors | `design.go`, `theme.go` |
-| Seasonal dates, effects and mascot | `seasonal.go`, `particles.go`, `brand.go` |
+| Seasonal dates, effects and mascot | `seasonal.go`, `seasonal_decor.go`, `frost.go`, `particles.go`, `brand.go` |
 | Update check, download and restart | `update.go` |
 | Nexus downloads, `nxm://` handler and API key | `nexus.go`, `nexus_protocol.go`, `nexus_settings.go`, `internal/nexus/`, `internal/secret/`, `internal/urlscheme/` |
-| Game detection and single-instance lock | `internal/gamerun/`, `lock*.go` |
+| Game detection and single-instance lock | `library_detect.go`, `internal/gamedetect/`, `internal/gamerun/`, `lock*.go` |
 
 ## State and logic
 
@@ -104,7 +104,7 @@ if a.button(c, "Rescan").Clicked() {
 
 - Give every control an accessible name. `ui.Switch` and `ui.Checkbox` show their labels. Use `a.toggle` or `a.check` when a control has no caption. Read the mixed state in `Draw`. `CheckboxBase(...).Mixed(x)` does not set `d.State.Mixed`.
 - For `ui.Menu`, `ui.Modal`, and `ui.Drawer`, pass the address of a bool field on `app`. `ui.Menu` identifies the menu by that address. Set the bool when the user clicks the trigger. Row menus share `a.menu.row` and `a.menu.rowFor`.
-- Read a bound string after you declare its `ui.TextField`. `c.After(fn)` runs after the paint. It does not ask for another frame. Call `RequestFrame()` when the change needs a repaint.
+- Read a bound string after you declare its `ui.TextField`. `c.After(fn)` runs after the paint without asking for another frame, so call `RequestFrame()` when the change needs a repaint.
 - Use Viva's `keymap` names for shortcuts. Space is `" "`. Unknown names panic. While a text field has focus, handle shortcuts with no Primary, Ctrl, or Alt modifier in its `OnKey` callback. See `searchKey`.
 - Keep `DragSource` and `DropTarget` state on `app`. Use app methods for the accept and drop callbacks. Rebuild `a.folderIDs` on each paint to map `gfx.ID` values to folders.
 
@@ -130,15 +130,14 @@ See `$VIVA/docs/skills/building-with-viva/SKILL.md` and `$VIVA/examples/guides`.
 ## Native windows
 
 - Keep `func init() { runtime.LockOSThread() }` in package `main`. Viva needs the main thread.
-- Call native functions outside a paint through package variables such as `systemReduceMotion` and `nativeAppearance`. Replace those variables in `TestMain`. Tests then never block on the window thread.
+- Call native functions outside a paint through package variables such as `systemReduceMotion` and `nativeAppearance`. Replace those variables in `TestMain` so tests never block on the window thread.
 - Windows uses `WindowTitled`. `go tool viva build --target windows --arch amd64` produces `build/cratebug-windows-amd64.exe` with no C compiler.
-- macOS uses `WindowCustomTitlebar` with a 30 px drag area. Install the Xcode command line tools for cgo, Cocoa, and Metal.
 
 ## Releases
 
 1. Tag the commit `v<version>` and push the tag, as in `v0.2.0`. The Release workflow stamps that version into the built app and the installer. Do not edit `appVersion` or `viva.toml` for a release.
-2. The workflow builds the installer and the portable zip. It writes the release notes from the Conventional Commits since the previous tag. Run `go run ./cmd/changelog -from v0.1.6 -to HEAD` to preview them. It publishes the GitHub release.
-3. Keep the zip named `cratebug-windows-amd64.zip`. The updater looks for it by name.
+2. The workflow builds the installer and the portable ZIP, writes release notes from the Conventional Commits since the previous tag, and publishes the GitHub release. Run `go run ./cmd/changelog -from v0.1.6 -to HEAD` to preview those notes.
+3. Keep the ZIP named `cratebug-windows-amd64.zip`. The updater looks for it by name.
 4. To update Pakvals, pin the full commit SHA in `installer/build-pakvals.ps1`. Keep the worker compatible with protocol version 2.
 
 ## Commits

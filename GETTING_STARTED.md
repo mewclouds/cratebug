@@ -1,10 +1,10 @@
 # Build Cratebug
 
-Install Go 1.26 or later. On macOS, install the Xcode command line tools with `xcode-select --install`.
+Install Go 1.26 or later.
 
 ## Run locally
 
-Cratebug uses Pakvals protocol version 2 to identify mods and check for conflicts. Install the .NET 10 x64 runtime and set `PAKVALS_EXE` to the full path of the Pakvals executable. Without Pakvals, Cratebug lists mods by filename.
+Cratebug uses Pakvals protocol version 2 to identify mods and check for conflicts. Install the .NET 10 x64 runtime and set `PAKVALS_EXE` to the full path of the Pakvals executable. Without Pakvals, Cratebug lists mods by file name.
 
 ```sh
 go run .
@@ -31,13 +31,13 @@ See [AGENTS.md](AGENTS.md) for headless UI checks and [portrait credits](assets/
 go tool viva build --target windows --arch amd64
 ```
 
-To build [Pakvals](https://github.com/mewclouds/pakvals) beside Cratebug, install Git 2.49 or later and the .NET 10 x64 SDK. Run this in PowerShell from the repository root.
+To build [Pakvals](https://github.com/mewclouds/pakvals) into `build\` next to Cratebug, install Git 2.49 or later and the .NET 10 x64 SDK. Run this in PowerShell from the repository root.
 
 ```powershell
 .\installer\build-pakvals.ps1
 ```
 
-The script checks out the pinned commit in a temporary directory, builds the Windows x64 worker and checks protocol version 2. The packaging script runs this step automatically for the installer and portable ZIP.
+The script checks out the pinned commit in a temporary directory, builds the Windows x64 worker, and checks protocol version 2. The packaging script runs this step for the installer and portable ZIP.
 
 ## Build on Linux
 
