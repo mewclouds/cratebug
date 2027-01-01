@@ -21,7 +21,10 @@ const (
 	particleSparkles
 )
 
-const particleRotSteps = 8
+const (
+	particleRotSteps      = 8
+	particleFrameInterval = 33 * time.Millisecond
+)
 
 type particlePaths struct {
 	petals      [particleRotSteps]gfx.Path
@@ -149,8 +152,9 @@ func (a *app) particles(c ui.C) {
 	if a.p.ParticleShape == particleNone || len(a.p.Particles) == 0 {
 		return
 	}
-	if !a.prefs.ReduceMotion {
-		c.Canvas().RequestFrame()
+	if !a.prefs.ReduceMotion && a.windowActive {
+		a.particleTime = c.Canvas().Now()
+		c.Canvas().RequestFrameIn(particleFrameInterval)
 	}
 	ui.Overlay(c, ui.OverlaySpec{Band: ui.LayerDrag, Bounds: c.Bounds()}).Children(func() {
 		ui.Slot(c).Fill().Draw(func(d *ui.DrawContext) {
@@ -160,7 +164,7 @@ func (a *app) particles(c ui.C) {
 			}
 			seconds := 0.0
 			if !a.prefs.ReduceMotion {
-				seconds = float64(d.Canvas.Now()) / float64(time.Second)
+				seconds = float64(a.particleTime) / float64(time.Second)
 			}
 			if a.p.ParticleShape == particleSnow && (a.p.Style == styleWinterWonderland || a.p.Style == styleChristmas) {
 				a.drawLayeredSnow(d, width, height, seconds, a.p.Style == styleChristmas)

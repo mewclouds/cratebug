@@ -128,7 +128,7 @@ func (a *app) updating(c ui.C) {
 		a.update.manual = false
 	}
 	if a.update.phase == updateDownloading {
-		c.Canvas().RequestFrame()
+		c.Canvas().RequestFrameIn(100 * time.Millisecond)
 	}
 	if a.update.phase != updateReady {
 		return
@@ -140,8 +140,8 @@ func (a *app) updating(c ui.C) {
 	}
 	a.update.countdown -= now - a.update.clock
 	a.update.clock = now
-	c.Canvas().RequestFrame()
 	if a.update.countdown > 0 {
+		c.Canvas().RequestFrameIn(min(100*time.Millisecond, a.update.countdown))
 		return
 	}
 	a.update.phase = updateIdle

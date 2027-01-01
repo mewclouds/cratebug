@@ -72,11 +72,12 @@ func (a *app) portrait(c ui.C, item *Mod, size float32) ui.Box {
 		radius = 10
 	}
 	if key := item.resolvedPortrait(); key != "" {
-		bitmap := a.portraits[key]
-		return ui.Slot(c).Size(size, size).Shrink(0).Draw(func(d *ui.DrawContext) {
-			source := gfx.Rect{Width: float32(bitmap.Width), Height: float32(bitmap.Height)}
-			d.Canvas.DrawBitmapShaded(bitmap, source, d.Rect, radius, 0)
-		})
+		if bitmap, ok := loadPortrait(key); ok {
+			return ui.Slot(c).Size(size, size).Shrink(0).Draw(func(d *ui.DrawContext) {
+				source := gfx.Rect{Width: float32(bitmap.Width), Height: float32(bitmap.Height)}
+				d.Canvas.DrawBitmapShaded(bitmap, source, d.Rect, radius, 0)
+			})
+		}
 	}
 	seed := 0
 	for _, value := range []byte(item.Name) {
@@ -250,7 +251,10 @@ func (a *app) libraryView(c ui.C) {
 	if inspected != nil {
 		if x, ok := a.resizeHandle(c, &a.inspectorDrag, "Resize details"); ok {
 			limit := min(max(a.width-a.sidebarTarget()-dockPageMin, inspectorMin), inspectorMax)
-			a.inspectorWidth = min(max(a.width-x-panelMargin, inspectorMin), limit)
+			if next := min(max(a.width-x-panelMargin, inspectorMin), limit); next != a.inspectorWidth {
+				a.inspectorWidth = next
+				c.Canvas().RequestFrame()
+			}
 		}
 		ui.Column(c).Width(a.inspectorWidth).Shrink(0).PadY(10).PadRight(10).Children(func() {
 			wrap := ui.Column(c).Grow(1)
@@ -297,12 +301,7 @@ func (a *app) headerActions(c ui.C, conflicts, docked bool) {
 }
 
 func (a *app) conflictSummary(c ui.C) {
-	flagged := 0
-	for i := range a.mods {
-		if a.mods[i].Conflict {
-			flagged++
-		}
-	}
+	flagged := a.conflictCount
 	if flagged == 0 && a.location.Unchecked == 0 {
 		return
 	}
@@ -352,17 +351,7 @@ func (a *app) toolbar(c ui.C, conflicts, available bool) {
 	searching := a.query != ""
 	ui.Row(c).PadRight(toolbarTrailingInset).Items(ui.Center).Gap(8).Children(func() {
 		if !conflicts {
-			counts := [3]int{}
-			for i := range a.mods {
-				if a.scope.includes(&a.mods[i], &a.folders) {
-					counts[0]++
-					if a.mods[i].Enabled {
-						counts[1]++
-					} else {
-						counts[2]++
-					}
-				}
-			}
+			counts := a.toolbarCounts()
 			a.segmented(c, func() {
 				for index, state := range []StateFilter{stateAll, stateEnabled, stateDisabled} {
 					active := a.stateFilter == state || (a.stateFilter == stateNeedsAttention && state == stateAll)
@@ -399,7 +388,7 @@ func (a *app) toolbar(c ui.C, conflicts, available bool) {
 					a.requestSearchFocus(c)
 				}
 			}
-			search.OnKey(a.searchKey)
+			search.OnKey(a.searchKeyFn)
 			ui.FocusBind(search, &a.focus, focusSearch)
 		})
 		if a.query != a.applied.Query {
@@ -532,11 +521,13 @@ func (a *app) sortHeading(c ui.C, label string, forward, reverse Order) {
 func (a *app) tableHeader(c ui.C, conflicts, showCategory, showSize bool) {
 	p := &a.p
 	selecting := len(a.selected) > 0
-	all := len(a.visible) > 0
-	for _, index := range a.visible {
-		if !a.selected[a.mods[index].ID] {
-			all = false
-			break
+	all := len(a.visible) > 0 && len(a.selected) >= len(a.visible)
+	if all {
+		for _, index := range a.visible {
+			if !a.selected[a.mods[index].ID] {
+				all = false
+				break
+			}
 		}
 	}
 	_, portrait := rowMetrics(a.prefs.Compact)
@@ -685,7 +676,7 @@ func (a *app) row(row ui.ListRow, item *Mod, conflicts, showCategory, showSize b
 	height, portrait := rowMetrics(a.prefs.Compact)
 	subtitle := item.Subtitle
 	if a.duplicates[id] || item.Folder != Root {
-		subtitle += "  ·  " + a.folders.displayPath(item.Folder)
+		subtitle += "  ·  " + a.folderDisplayPath(item.Folder)
 	}
 
 	element := row.Element.Height(height).PadLeft(rowPadding).PadRight(rowTrailingInset).Gap(rowGap).Items(ui.Center).Radius(p.ControlRadius)

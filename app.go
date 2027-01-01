@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"fmt"
 	"log"
+	"maps"
 	"net/http"
 	"os"
 	"runtime"
@@ -103,27 +104,39 @@ type app struct {
 	tag         string
 	tags        []string
 
-	mods                []Mod
-	conflictGroups      []conflictGroup
-	watch               *ui.EffectState[bool, watchKey]
-	watchGeneration     int
-	watchBaseline       string
-	scanFrameSerial     int
-	conflictUnavailable int
-	folders             Folders
-	folderCounts        map[Folder]int
-	expanded            map[Folder]bool
-	location            libraryLocation
+	mods                  []Mod
+	conflictGroups        []conflictGroup
+	watch                 *ui.EffectState[bool, watchKey]
+	watchGeneration       int
+	watchBaseline         string
+	scanFrameSerial       int
+	conflictUnavailable   int
+	folders               Folders
+	folderCounts          map[Folder]int
+	folderNames           map[Folder]string
+	folderPaths           map[Folder]string
+	folderHasChildren     map[Folder]bool
+	folderEntries         []folderEntry
+	folderEntriesAt       int
+	folderEntriesExpanded map[Folder]bool
+	expanded              map[Folder]bool
+	location              libraryLocation
 
-	selected    map[int]bool
-	inspected   int
-	rangeAnchor int
-	version     int
-	applied     view
-	appliedAt   int
-	visible     []int
-	duplicates  map[int]bool
-	list        ui.ListState
+	selected         map[int]bool
+	inspected        int
+	rangeAnchor      int
+	version          int
+	applied          view
+	appliedAt        int
+	visible          []int
+	visibleRow       map[int]int
+	modIndex         map[int]int
+	conflictCount    int
+	scopeCounts      [3]int
+	scopeCountsScope Scope
+	scopeCountsAt    int
+	duplicates       map[int]bool
+	list             ui.ListState
 
 	collapsed      bool
 	sidebarWidth   float32
@@ -134,6 +147,15 @@ type app struct {
 	wasDocked      bool
 	focus          string
 	systemMotion   bool
+	systemDark     bool
+	windowActive   bool
+	particleTime   time.Duration
+
+	acceptModDropFn    func(source, target gfx.ID) bool
+	dropModFn          func(source, target gfx.ID)
+	acceptFolderDropFn func(source, target gfx.ID) bool
+	dropFolderFn       func(source, target gfx.ID)
+	searchKeyFn        func(event gfx.KeyEvent) gfx.EventResult
 
 	settingsTab               int
 	libraryLauncher           gamedetect.Launcher
@@ -159,7 +181,6 @@ type app struct {
 	workTask                  *workspaceTask
 	drop                      ui.FileDropState
 	toaster                   ui.Toaster
-	portraits                 map[string]gfx.Bitmap
 	load                      *ui.EffectState[scanResult, scanRequest]
 	loadKey                   scanRequest
 	characterData             *ui.EffectState[time.Time, struct{}]
@@ -202,11 +223,17 @@ func newApp() *app {
 		sidebarWidth:    sidebarDefault,
 		inspectorWidth:  inspectorDefault,
 		systemMotion:    systemReduceMotion(),
+		systemDark:      vapp.SystemAppearance() != vapp.AppearanceLight,
 		expanded:        map[Folder]bool{},
 		selected:        map[int]bool{},
-		portraits:       loadPortraits(),
 		folderIDs:       map[gfx.ID]Folder{},
+		windowActive:    true,
 	}
+	a.acceptModDropFn = a.acceptModDrop
+	a.dropModFn = a.dropMod
+	a.acceptFolderDropFn = a.acceptFolderDrop
+	a.dropFolderFn = a.dropFolder
+	a.searchKeyFn = a.searchKey
 	a.prefs = newPreferences(a.systemMotion)
 	a.toaster.Position = ui.ToastBottomCenter
 	a.list.Key = func(i int) int { return a.mods[a.visible[i]].ID }
@@ -234,8 +261,21 @@ func newApp() *app {
 	return a
 }
 
+func (a *app) effectiveDark() bool {
+	switch a.prefs.Appearance {
+	case appearanceLight:
+		return false
+	case appearanceSystem:
+		return a.systemDark
+	}
+	return true
+}
+
 func (a *app) applyPreferences() {
-	dark := a.prefs.dark()
+	if a.prefs.Appearance == appearanceSystem {
+		a.systemDark = vapp.SystemAppearance() != vapp.AppearanceLight
+	}
+	dark := a.effectiveDark()
 	a.p = newPalette(dark, a.prefs.Accent, a.prefs.effectiveStyleAt(nowFunc()), a.prefs.ReduceMotion)
 	a.ground = a.p.Sidebar
 	if a.prefs.Appearance == appearanceSystem {
@@ -250,7 +290,8 @@ func (a *app) applyPreferences() {
 func (a *app) watchAppearance() func() {
 	refresh := func() {
 		a.invalidator.Post(func() {
-			if a.prefs.Appearance == appearanceSystem && a.p.Dark != a.prefs.dark() {
+			a.systemDark = vapp.SystemAppearance() != vapp.AppearanceLight
+			if a.prefs.Appearance == appearanceSystem && a.p.Dark != a.systemDark {
 				a.applyPreferences()
 			}
 		})
@@ -267,12 +308,79 @@ func (a *app) available() bool {
 }
 
 func (a *app) findMod(id int) *Mod {
+	if a.modIndex != nil {
+		if index, ok := a.modIndex[id]; ok && index < len(a.mods) && a.mods[index].ID == id {
+			return &a.mods[index]
+		}
+		if a.appliedAt == a.version && len(a.modIndex) == len(a.mods) {
+			return nil
+		}
+	}
 	for i := range a.mods {
 		if a.mods[i].ID == id {
 			return &a.mods[i]
 		}
 	}
 	return nil
+}
+
+func (a *app) folderDisplayName(id Folder) string {
+	if a.folderNames != nil && a.appliedAt == a.version {
+		if name, ok := a.folderNames[id]; ok {
+			return name
+		}
+	}
+	return a.folders.displayName(id)
+}
+
+func (a *app) folderDisplayPath(id Folder) string {
+	if a.folderPaths != nil && a.appliedAt == a.version {
+		if path, ok := a.folderPaths[id]; ok {
+			return path
+		}
+	}
+	return a.folders.displayPath(id)
+}
+
+func (a *app) folderExpandable(id Folder) bool {
+	if id == Root {
+		return false
+	}
+	if a.folderHasChildren != nil && a.appliedAt == a.version {
+		return a.folderHasChildren[id]
+	}
+	return a.folders.hasChildren(id)
+}
+
+func (a *app) visibleFolders() []folderEntry {
+	if a.folderEntries != nil && a.folderEntriesAt == a.version && maps.Equal(a.expanded, a.folderEntriesExpanded) {
+		return a.folderEntries
+	}
+	a.folderEntries = a.folders.visible(a.expanded)
+	a.folderEntriesAt = a.version
+	a.folderEntriesExpanded = maps.Clone(a.expanded)
+	return a.folderEntries
+}
+
+func (a *app) toolbarCounts() [3]int {
+	if a.scopeCountsAt == a.version && a.scopeCountsScope == a.scope {
+		return a.scopeCounts
+	}
+	counts := [3]int{}
+	for i := range a.mods {
+		if a.scope.includes(&a.mods[i], &a.folders) {
+			counts[0]++
+			if a.mods[i].Enabled {
+				counts[1]++
+			} else {
+				counts[2]++
+			}
+		}
+	}
+	a.scopeCounts = counts
+	a.scopeCountsScope = a.scope
+	a.scopeCountsAt = a.version
+	return counts
 }
 
 func (a *app) currentView() view {
@@ -289,31 +397,64 @@ func (a *app) refresh() {
 		a.folderCounts = countFolderMods(a.folders, a.mods)
 		a.duplicates = duplicateIDs(a.mods)
 		a.tags = libraryTags(a.mods)
+		a.modIndex = make(map[int]int, len(a.mods))
+		a.conflictCount = 0
+		for i := range a.mods {
+			a.modIndex[a.mods[i].ID] = i
+			if a.mods[i].Conflict {
+				a.conflictCount++
+			}
+		}
+		a.folderNames = make(map[Folder]string, len(a.folders.nodes)+1)
+		a.folderPaths = make(map[Folder]string, len(a.folders.nodes)+1)
+		a.folderHasChildren = make(map[Folder]bool, len(a.folders.nodes))
+		a.folderNames[Root] = Root.label()
+		a.folderPaths[Root] = Root.label()
+		for _, node := range a.folders.nodes {
+			a.folderNames[node.ID] = folderLabel(node.Name)
+			a.folderHasChildren[node.Parent] = true
+		}
+		for _, node := range a.folders.nodes {
+			a.folderPaths[node.ID] = a.folders.pathWith(node.ID, func(id Folder) string {
+				if name, ok := a.folderNames[id]; ok {
+					return name
+				}
+				return a.folders.displayName(id)
+			})
+		}
+		a.folderEntries = nil
+		a.scopeCountsAt = -1
 	}
 	a.visible = visibleMods(a.mods, &a.folders, a.duplicates, current)
 	if a.visible == nil {
 		a.visible = []int{}
 	}
 	a.applied, a.appliedAt = current, a.version
-	shown := map[int]bool{}
-	for _, index := range a.visible {
-		shown[a.mods[index].ID] = true
+	a.visibleRow = make(map[int]int, len(a.visible))
+	for row, index := range a.visible {
+		a.visibleRow[a.mods[index].ID] = row
 	}
 	for id := range a.selected {
-		if !shown[id] {
+		if _, ok := a.visibleRow[id]; !ok {
 			delete(a.selected, id)
 		}
 	}
-	if !shown[a.inspected] {
+	if _, ok := a.visibleRow[a.inspected]; !ok {
 		a.inspected = 0
 	}
-	if !shown[a.rangeAnchor] {
+	if _, ok := a.visibleRow[a.rangeAnchor]; !ok {
 		a.rangeAnchor = 0
 	}
 	a.list.Select(a.rowOf(a.inspected))
 }
 
 func (a *app) rowOf(id int) int {
+	if a.visibleRow != nil && a.appliedAt == a.version {
+		if row, ok := a.visibleRow[id]; ok {
+			return row
+		}
+		return -1
+	}
 	for row, index := range a.visible {
 		if a.mods[index].ID == id {
 			return row
@@ -463,14 +604,15 @@ func (a *app) shortcuts(c ui.C) {
 }
 
 func (a *app) view(c ui.C) {
-	if wiped, expired := a.prefs.resetExpiredSeasonalStyle(nowFunc()); expired {
+	now := nowFunc()
+	if wiped, expired := a.prefs.resetExpiredSeasonalStyle(now); expired {
 		// Save now, once: After only runs on event-delivered paints, so a
 		// callback queued here may never land. Memory first, so a failed
 		// save does not retry on every frame; startup retries from disk.
 		a.prefs = wiped
 		a.storePreferences(wiped)
 	}
-	if style := a.prefs.effectiveStyleAt(nowFunc()); style != a.p.Style {
+	if style := a.prefs.effectiveStyleAt(now); style != a.p.Style {
 		a.applyPreferences()
 	}
 	a.width = c.Bounds().Width
@@ -508,7 +650,10 @@ func (a *app) view(c ui.C) {
 		a.sidebar(c)
 		if !a.collapsed {
 			if width, ok := a.resizeHandle(c, &a.sidebarDrag, "Resize sidebar"); ok {
-				a.sidebarWidth = min(max(width, sidebarMin), sidebarMax)
+				if next := min(max(width, sidebarMin), sidebarMax); next != a.sidebarWidth {
+					a.sidebarWidth = next
+					c.Canvas().RequestFrame()
+				}
 			}
 		}
 		panelWrap := ui.Row(c).Grow(1).Shrink(1).MarginRight(panelMargin).MarginBottom(panelMargin)
@@ -559,7 +704,6 @@ func (a *app) resizeHandle(c ui.C, drag *ui.DragState, label string) (float32, b
 		ui.Row(c).Size(3, 40).Radius(2).StateFrom(handle).Hover(ui.Look{}.Background(grip)).Pressed(ui.Look{}.Background(grip))
 	})
 	if drag.Dragging() {
-		c.Canvas().RequestFrame()
 		return drag.At().X, true
 	}
 	return 0, false
@@ -607,13 +751,7 @@ func (a *app) sidebar(c ui.C) {
 			a.openScope(Scope{})
 		}
 		if a.available() {
-			flagged := 0
-			for i := range a.mods {
-				if a.mods[i].Conflict {
-					flagged++
-				}
-			}
-			if a.navButton(c, "Conflicts", icons.TriangleAlert, flagged, library && a.scope.Kind == scopeConflicts, labels, nil).Height(height).Clicked() {
+			if a.navButton(c, "Conflicts", icons.TriangleAlert, a.conflictCount, library && a.scope.Kind == scopeConflicts, labels, nil).Height(height).Clicked() {
 				a.openScope(Scope{Kind: scopeConflicts})
 			}
 		}
@@ -709,6 +847,14 @@ func config(a *app) vapp.Config {
 	cfg := vapp.Config{Title: "Cratebug", Icon: icon, Width: 1280, Height: 840, MinWidth: 920, MinHeight: 620, WindowMode: mode}
 	if a != nil {
 		cfg.Invalidator = &a.invalidator
+		cfg.OnActivate = func() {
+			a.windowActive = true
+			a.invalidator.Invalidate()
+		}
+		cfg.OnDeactivate = func() gfx.EventResult {
+			a.windowActive = false
+			return gfx.EventResult{}
+		}
 	}
 	return cfg
 }

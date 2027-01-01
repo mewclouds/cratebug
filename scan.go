@@ -17,6 +17,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"cratebug-viva/internal/gamedetect"
@@ -34,36 +35,79 @@ import (
 //go:embed assets/*.webp
 var assets embed.FS
 
-var portraitNames = map[string]bool{}
+var (
+	portraitIndexOnce sync.Once
+	portraitFiles     map[string]string
+	portraitIDs       map[string]uint64
 
-func hasPortrait(key string) bool { return portraitNames[key] }
+	portraitMu    sync.Mutex
+	portraitCache = map[string]gfx.Bitmap{}
+)
 
-func loadPortraits() map[string]gfx.Bitmap {
-	entries, err := assets.ReadDir("assets")
-	if err != nil {
-		log.Fatal(err)
-	}
-	portraits := map[string]gfx.Bitmap{}
-	for index, each := range entries {
-		data, err := assets.ReadFile("assets/" + each.Name())
+func initPortraitIndex() {
+	portraitIndexOnce.Do(func() {
+		entries, err := assets.ReadDir("assets")
 		if err != nil {
 			log.Fatal(err)
 		}
-		decoded, err := webp.Decode(bytes.NewReader(data))
-		if err != nil {
-			log.Fatalf("%s: %v", each.Name(), err)
+		portraitFiles = make(map[string]string, len(entries))
+		portraitIDs = make(map[string]uint64, len(entries))
+		for index, each := range entries {
+			name := each.Name()
+			key := strings.TrimSuffix(name, ".webp")
+			portraitFiles[key] = name
+			portraitIDs[key] = uint64(index + 1)
 		}
-		bounds := decoded.Bounds()
-		rgba := image.NewRGBA(bounds)
-		draw.Draw(rgba, bounds, decoded, bounds.Min, draw.Src)
-		for i := 0; i < len(rgba.Pix); i += 4 {
-			rgba.Pix[i], rgba.Pix[i+2] = rgba.Pix[i+2], rgba.Pix[i]
-		}
-		key := strings.TrimSuffix(each.Name(), ".webp")
-		portraits[key] = gfx.Bitmap{Pix: rgba.Pix, Width: bounds.Dx(), Height: bounds.Dy(), Stride: rgba.Stride, ID: uint64(index + 1), Version: 1}
-		portraitNames[key] = true
+	})
+}
+
+func hasPortrait(key string) bool {
+	initPortraitIndex()
+	_, ok := portraitFiles[key]
+	return ok
+}
+
+func loadPortrait(key string) (gfx.Bitmap, bool) {
+	initPortraitIndex()
+	name, ok := portraitFiles[key]
+	if !ok {
+		return gfx.Bitmap{}, false
 	}
-	return portraits
+	portraitMu.Lock()
+	if bitmap, cached := portraitCache[key]; cached {
+		portraitMu.Unlock()
+		return bitmap, true
+	}
+	portraitMu.Unlock()
+
+	data, err := assets.ReadFile("assets/" + name)
+	if err != nil {
+		log.Printf("portrait %s: %v", name, err)
+		return gfx.Bitmap{}, false
+	}
+	decoded, err := webp.Decode(bytes.NewReader(data))
+	if err != nil {
+		log.Printf("portrait %s: %v", name, err)
+		return gfx.Bitmap{}, false
+	}
+	bounds := decoded.Bounds()
+	rgba := image.NewRGBA(bounds)
+	draw.Draw(rgba, bounds, decoded, bounds.Min, draw.Src)
+	for i := 0; i < len(rgba.Pix); i += 4 {
+		rgba.Pix[i], rgba.Pix[i+2] = rgba.Pix[i+2], rgba.Pix[i]
+	}
+	bitmap := gfx.Bitmap{
+		Pix:     rgba.Pix,
+		Width:   bounds.Dx(),
+		Height:  bounds.Dy(),
+		Stride:  rgba.Stride,
+		ID:      portraitIDs[key],
+		Version: 1,
+	}
+	portraitMu.Lock()
+	portraitCache[key] = bitmap
+	portraitMu.Unlock()
+	return bitmap, true
 }
 
 func (a *app) fileRows(item *Mod) []bundleFile {

@@ -62,7 +62,7 @@ func (a *app) folderRows(c ui.C) {
 		scroll.PadTop(3)
 	}
 	scroll.Children(func() {
-		for _, each := range a.folders.visible(a.expanded) {
+		for _, each := range a.visibleFolders() {
 			a.folderRow(c, each.ID, each.Depth)
 		}
 	})
@@ -72,9 +72,9 @@ func (a *app) folderRow(c ui.C, folder Folder, depth int) {
 	p := &a.p
 	const indent = 14
 	shown := min(depth, 6)
-	name := a.folders.displayName(folder)
+	name := a.folderDisplayName(folder)
 	active := a.page == PageLibrary && a.scope == Scope{Kind: scopeFolder, Folder: folder}
-	expandable := folder != Root && a.folders.hasChildren(folder)
+	expandable := a.folderExpandable(folder)
 	expanded := a.expanded[folder]
 	var accessory func()
 	if expandable {
@@ -101,7 +101,7 @@ func (a *app) folderRow(c ui.C, folder Folder, depth int) {
 			a.folderIDs[id] = folder
 			a.navFill(c, row, id, name, icons.Folder, a.folderCounts[folder], active, 1, accessory).Height(a.controlHeight())
 			if depth > 0 {
-				row.Tooltip(a.folders.displayPath(folder))
+				row.Tooltip(a.folderDisplayPath(folder))
 			}
 			if !a.canEdit() {
 				if row.Clicked() {
@@ -112,8 +112,8 @@ func (a *app) folderRow(c ui.C, folder Folder, depth int) {
 			if folder != Root {
 				row.DragSource(&a.folderDrag)
 			}
-			row.DropTarget(&a.modDrag, a.acceptModDrop, a.dropMod)
-			row.DropTarget(&a.folderDrag, a.acceptFolderDrop, a.dropFolder)
+			row.DropTarget(&a.modDrag, a.acceptModDropFn, a.dropModFn)
+			row.DropTarget(&a.folderDrag, a.acceptFolderDropFn, a.dropFolderFn)
 			if a.modDrag.Dragging() && a.modDrag.Target() == id {
 				row.Background(p.ListActive)
 			}
@@ -187,13 +187,12 @@ func (a *app) dragGhost(c ui.C) {
 	case a.folderDrag.Dragging():
 		at = a.folderDrag.At()
 		if folder, ok := a.folderIDs[a.folderDrag.Source()]; ok {
-			label = a.folders.displayName(folder)
+			label = a.folderDisplayName(folder)
 		}
 	}
 	if label == "" {
 		return
 	}
-	c.Canvas().RequestFrame()
 	bounds := gfx.Rect{X: at.X + 12, Y: at.Y + 12, Width: 260, Height: 36}
 	ui.Overlay(c, ui.OverlaySpec{Band: ui.LayerDrag, Bounds: bounds}).Children(func() {
 		ui.Row(c).Children(func() {
@@ -320,7 +319,7 @@ func (a *app) folderDeleteDialog(c ui.C, editor *folderEditor) {
 	if a.prefs.ConfirmationDelay && editor.Accepted {
 		wait = confirmationSeconds(canvas.Now(), editor.acceptedAt)
 		if wait > 0 {
-			canvas.RequestFrame()
+			canvas.RequestFrameIn(100 * time.Millisecond)
 		}
 	}
 	a.modal(c, &editor.open, editor.Action.title(), ui.ModalSpec{Width: 440}, func() {
@@ -343,7 +342,7 @@ func (a *app) folderDeleteDialog(c ui.C, editor *folderEditor) {
 				editor.acceptedAt = canvas.Now()
 				if editor.Accepted && a.prefs.ConfirmationDelay {
 					wait = confirmationSeconds(canvas.Now(), editor.acceptedAt)
-					canvas.RequestFrame()
+					canvas.RequestFrameIn(100 * time.Millisecond)
 				}
 			}
 		})

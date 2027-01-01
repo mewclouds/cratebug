@@ -305,6 +305,7 @@ func (a *app) installReview(op *operation, bundles []workspace.Bundle, folder st
 		entry.Item = Mod{ID: index, Folder: destination, Name: display, Portrait: bundle.Portrait, Hero: bundle.Hero, Category: bundle.Category}
 		op.Plan.Entries = append(op.Plan.Entries, entry)
 	}
+	op.planVersion++
 	op.Phase = phaseReview
 }
 

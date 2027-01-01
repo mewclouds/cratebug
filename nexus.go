@@ -469,7 +469,7 @@ func (a *app) nexusWork(c ui.C) {
 	result, err, done := a.nexusEffect.Take()
 	if !done {
 		if task.kind == nexusTaskDownload {
-			c.Canvas().RequestFrame()
+			c.Canvas().RequestFrameIn(50 * time.Millisecond)
 		}
 		return
 	}

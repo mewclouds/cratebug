@@ -36,9 +36,9 @@ func snapshotFingerprint(snapshot library.Snapshot) string {
 
 // runWatch waits for filesystem events under the library root (inotify on
 // Linux, ReadDirectoryChangesW on Windows, kqueue on macOS via fsnotify),
-// debounces bursts, then completes when it detects a change. A slow
-// safety poll covers changes made while the watcher was suspended (own
-// operations and scans), when no events are being collected.
+// debounces bursts, then completes when it detects a change. One startup
+// check after watches are attached catches changes made while the watcher
+// was suspended (own operations and scans) without periodic idle polling.
 func runWatch(ctx context.Context, key watchKey) (bool, error) {
 	changed := func() bool {
 		snapshot, err := library.Discover(ctx, key.Path)
@@ -52,18 +52,28 @@ func runWatch(ctx context.Context, key watchKey) (bool, error) {
 	if err := addWatchDirs(watcher, key.Path); err != nil {
 		return pollWatch(ctx, changed)
 	}
-	safety := time.NewTicker(10 * time.Second)
-	defer safety.Stop()
+	if changed() {
+		return true, nil
+	}
 	var debounce *time.Timer
 	var debounceC <-chan time.Time
+	armDebounce := func() {
+		if debounce == nil {
+			debounce = time.NewTimer(300 * time.Millisecond)
+		} else {
+			debounce.Reset(300 * time.Millisecond)
+		}
+		debounceC = debounce.C
+	}
+	defer func() {
+		if debounce != nil {
+			debounce.Stop()
+		}
+	}()
 	for {
 		select {
 		case <-ctx.Done():
 			return false, ctx.Err()
-		case <-safety.C:
-			if changed() {
-				return true, nil
-			}
 		case event, ok := <-watcher.Events:
 			if !ok {
 				return pollWatch(ctx, changed)
@@ -73,15 +83,15 @@ func runWatch(ctx context.Context, key watchKey) (bool, error) {
 			}
 			if event.Op&fsnotify.Create != 0 {
 				if info, err := os.Stat(event.Name); err == nil && info.IsDir() {
-					_ = watcher.Add(event.Name)
+					_ = addWatchDirs(watcher, event.Name)
 				}
 			}
-			if debounce == nil {
-				debounce = time.NewTimer(300 * time.Millisecond)
-			} else {
-				debounce.Reset(300 * time.Millisecond)
+			armDebounce()
+		case _, ok := <-watcher.Errors:
+			if !ok {
+				return pollWatch(ctx, changed)
 			}
-			debounceC = debounce.C
+			armDebounce()
 		case <-debounceC:
 			debounceC = nil
 			if changed() {

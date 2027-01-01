@@ -199,6 +199,14 @@ type operation struct {
 	lastFilter         string
 	Page               int
 	open               bool
+	folderOptionIDs    []Folder
+	folderLabels       map[Folder]string
+	folderLabelFn      func(Folder) string
+	filteredIdx        []int
+	filteredQuery      string
+	filteredPlanLen    int
+	filteredVersion    int
+	planVersion        int
 
 	// nexusCleanup removes the temp file a Nexus download staged for this
 	// install. Called once the install attempt ends, however it ends.
@@ -210,6 +218,44 @@ func (o *operation) cleanupNexus() {
 		o.nexusCleanup()
 		o.nexusCleanup = nil
 	}
+}
+
+func (o *operation) ensureFolderOptions() ([]Folder, func(Folder) string) {
+	if o.folderOptionIDs == nil {
+		options := o.Folders.options()
+		o.folderOptionIDs = make([]Folder, len(options))
+		o.folderLabels = make(map[Folder]string, len(options))
+		for index, option := range options {
+			o.folderOptionIDs[index] = option.ID
+			o.folderLabels[option.ID] = o.Folders.displayPath(option.ID)
+		}
+		o.folderLabelFn = func(id Folder) string {
+			if label, ok := o.folderLabels[id]; ok {
+				return label
+			}
+			return o.Folders.displayPath(id)
+		}
+	}
+	return o.folderOptionIDs, o.folderLabelFn
+}
+
+func (o *operation) matchedIndices() []int {
+	query := strings.ToLower(strings.TrimSpace(o.Filter))
+	if o.filteredIdx != nil && o.filteredQuery == query && o.filteredPlanLen == len(o.Plan.Entries) && o.filteredVersion == o.planVersion {
+		return o.filteredIdx
+	}
+	matches := make([]int, 0, len(o.Plan.Entries))
+	for index := range o.Plan.Entries {
+		each := &o.Plan.Entries[index]
+		if query == "" || strings.Contains(strings.ToLower(each.Name), query) || strings.Contains(strings.ToLower(each.Detail), query) {
+			matches = append(matches, index)
+		}
+	}
+	o.filteredIdx = matches
+	o.filteredQuery = query
+	o.filteredPlanLen = len(o.Plan.Entries)
+	o.filteredVersion = o.planVersion
+	return matches
 }
 
 func validName(name, original string) bool {
@@ -517,6 +563,7 @@ func (o *operation) batchOutcome() (mood, string) {
 
 func (a *app) enterReview(op *operation) {
 	op.Plan = op.buildPlan()
+	op.planVersion++
 	op.Filter, op.Page, op.Acknowledged = "", 0, false
 	op.Phase = phaseReview
 }
@@ -529,7 +576,7 @@ func (a *app) operationDialog(c ui.C) {
 	canvas := c.Canvas()
 	now := canvas.Now()
 	if op.Phase == phaseReview && op.Acknowledged && op.waitSeconds(now) > 0 {
-		canvas.RequestFrame()
+		canvas.RequestFrameIn(100 * time.Millisecond)
 	}
 	a.modal(c, &op.open, op.Title, ui.ModalSpec{Width: 600}, func() {
 		limit := max(c.Bounds().Height-200, 235)
@@ -597,12 +644,8 @@ func (a *app) field(c ui.C, label string, control func()) {
 func (a *app) folderChoice(c ui.C, op *operation) bool {
 	changed := false
 	a.field(c, "Destination folder", func() {
-		options := op.Folders.options()
-		ids := make([]Folder, len(options))
-		for index, option := range options {
-			ids[index] = option.ID
-		}
-		changed = choice(a, c, &op.Draft.Folder, ids, op.Folders.displayPath, "Destination folder").Changed()
+		ids, labelFn := op.ensureFolderOptions()
+		changed = choice(a, c, &op.Draft.Folder, ids, labelFn, "Destination folder").Changed()
 	})
 	return changed
 }
@@ -758,14 +801,7 @@ func (a *app) operationEntries(c ui.C, op *operation, completed bool) {
 			op.lastFilter, op.Page = op.Filter, 0
 			op.installNaming = 0
 		}
-		query := strings.ToLower(strings.TrimSpace(op.Filter))
-		var matches []*entry
-		for index := range op.Plan.Entries {
-			each := &op.Plan.Entries[index]
-			if strings.Contains(strings.ToLower(each.Name), query) || strings.Contains(strings.ToLower(each.Detail), query) {
-				matches = append(matches, each)
-			}
-		}
+		matches := op.matchedIndices()
 		pages := max((len(matches)+pageSize-1)/pageSize, 1)
 		page := min(op.Page, pages-1)
 		if paginated {
@@ -784,9 +820,14 @@ func (a *app) operationEntries(c ui.C, op *operation, completed bool) {
 		if len(matches) == 0 {
 			a.muted(c, "No matching mods")
 		}
+		var installFolderIDs []Folder
+		var installFolderLabel func(Folder) string
+		if op.Request.Kind == requestInstall && !completed {
+			installFolderIDs, installFolderLabel = op.ensureFolderOptions()
+		}
 		rebuild := false
 		for index := page * pageSize; index < len(matches) && index < (page+1)*pageSize; index++ {
-			each := matches[index]
+			each := &op.Plan.Entries[matches[index]]
 			bundleIndex := each.Item.ID
 			installing := op.Request.Kind == requestInstall && !completed && bundleIndex >= 0 && bundleIndex < len(op.installFolders)
 			status, color := "Ready", p.MutedForeground
@@ -835,12 +876,7 @@ func (a *app) operationEntries(c ui.C, op *operation, completed bool) {
 				if installing {
 					ui.Row(c.Key("destination")).Items(ui.Center).PadTop(4).Gap(8).Children(func() {
 						ui.Icon(c, icons.Folder).Size(iconSize, iconSize).Color(p.MutedForeground).Shrink(0)
-						options := op.Folders.options()
-						ids := make([]Folder, len(options))
-						for optionIndex, option := range options {
-							ids[optionIndex] = option.ID
-						}
-						if choice(a, c, &op.installFolders[bundleIndex], ids, op.Folders.displayPath, "Destination folder").Shrink(1).Changed() {
+						if choice(a, c, &op.installFolders[bundleIndex], installFolderIDs, installFolderLabel, "Destination folder").Shrink(1).Changed() {
 							op.installReplace[bundleIndex] = false
 							rebuild = true
 						}

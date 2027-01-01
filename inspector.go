@@ -65,7 +65,7 @@ func (a *app) inspectorConflicts(c ui.C, id int) {
 				}
 				a.well(c.KeyInt(otherID)).Gap(4).Pad(10).Children(func() {
 					ui.Wrap(c, other.Name)
-					a.muted(c, fmt.Sprintf("%s · priority %d", a.folders.displayPath(other.Folder), other.Priority)).Ellipsis()
+					a.muted(c, fmt.Sprintf("%s · priority %d", a.folderDisplayPath(other.Folder), other.Priority)).Ellipsis()
 					for _, path := range paths {
 						ui.Wrap(c, path).FontSize(smallSize).Color(a.p.MutedForeground)
 					}
@@ -158,7 +158,7 @@ func (a *app) inspectorBody(c ui.C, item *Mod) {
 			}
 			a.factText(c, "Format", item.bundleType())
 			a.factText(c, "Category", item.Category)
-			a.factText(c, "Folder", a.folders.displayPath(item.Folder))
+			a.factText(c, "Folder", a.folderDisplayPath(item.Folder))
 			a.factText(c, "Size", item.Size)
 			if item.Encrypted {
 				a.factText(c, "Encryption", "Encrypted")
@@ -269,7 +269,7 @@ func (a *app) filesDialog(c ui.C) {
 	a.modal(c, &a.filesOpen, "Mod files", ui.ModalSpec{Width: 460}, func() {
 		p := &a.p
 		ui.Column(c).Gap(8).Children(func() {
-			ui.Text(c, a.folders.displayPath(item.Folder)).Color(p.MutedForeground)
+			ui.Text(c, a.folderDisplayPath(item.Folder)).Color(p.MutedForeground)
 			for _, file := range a.fileRows(item) {
 				mark, color := "✓", p.MutedForeground
 				if !file.Present {

@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"sync"
 
 	"cratebug-viva/icons"
 	"cratebug-viva/internal/gamedetect"
@@ -192,8 +193,37 @@ func (a *app) librarySettings(c ui.C) {
 	})
 }
 
+type previewPaletteKey struct {
+	dark   bool
+	accent Accent
+	style  ThemeStyle
+}
+
+var (
+	previewPaletteMu    sync.Mutex
+	previewPaletteCache = map[previewPaletteKey]palette{}
+)
+
+func cachedPreviewPalette(dark bool, accent Accent, style ThemeStyle) palette {
+	key := previewPaletteKey{dark: dark, accent: accent, style: style}
+	previewPaletteMu.Lock()
+	if cached, ok := previewPaletteCache[key]; ok {
+		previewPaletteMu.Unlock()
+		return cached
+	}
+	previewPaletteMu.Unlock()
+	built := newPalette(dark, accent, style, false)
+	previewPaletteMu.Lock()
+	previewPaletteCache[key] = built
+	previewPaletteMu.Unlock()
+	return built
+}
+
 func (a *app) appearanceSettings(c ui.C) {
 	p := &a.p
+	now := nowFunc()
+	effectiveStyle := a.prefs.effectiveStyleAt(now)
+	effectiveDark := a.effectiveDark()
 	group := func(title string, body func()) {
 		a.settingsCard(c.Key(title)).PadY(16).Gap(12).Children(func() {
 			a.sectionHeading(c, title)
@@ -207,10 +237,10 @@ func (a *app) appearanceSettings(c ui.C) {
 					// Seasonal tiles only appear inside their window, and never
 					// when seasonal surprises are off: off means gone. An expired
 					// saved seasonal style has already been reset, so no exception.
-					if theme, seasonal := seasonalByStyle(style); seasonal && (!a.prefs.SeasonalSurprises || (style != a.prefs.Style && !theme.Contains(nowFunc()))) {
+					if theme, seasonal := seasonalByStyle(style); seasonal && (!a.prefs.SeasonalSurprises || (style != a.prefs.Style && !theme.Contains(now))) {
 						continue
 					}
-					if a.previewChoice(c, style.label(), 252, a.prefs.effectiveStyleAt(nowFunc()) == style, func() { a.stylePreview(c, style) }) {
+					if a.previewChoice(c, style.label(), 252, effectiveStyle == style, func() { a.stylePreview(c, style, effectiveDark) }) {
 						prefs := a.prefs
 						prefs.Style = style
 						prefs.StylePinned = true
@@ -231,7 +261,7 @@ func (a *app) appearanceSettings(c ui.C) {
 						a.changePreferences(c, prefs)
 					}
 				})
-			} else if seasonal, active := a.prefs.seasonalNow(nowFunc()); active {
+			} else if seasonal, active := a.prefs.seasonalNow(now); active {
 				a.muted(c, seasonal.Name+" · automatic until "+seasonal.EndLabel)
 			}
 		})
@@ -241,8 +271,8 @@ func (a *app) appearanceSettings(c ui.C) {
 					value Appearance
 					label string
 				}{{appearanceSystem, "System"}, {appearanceLight, "Light"}, {appearanceDark, "Dark"}} {
-					dark := option.value == appearanceDark || (option.value == appearanceSystem && vapp.SystemAppearance() != vapp.AppearanceLight)
-					if a.previewChoice(c, option.label, 168, a.prefs.Appearance == option.value, func() { a.themePreview(c, dark) }) {
+					dark := option.value == appearanceDark || (option.value == appearanceSystem && a.systemDark)
+					if a.previewChoice(c, option.label, 168, a.prefs.Appearance == option.value, func() { a.themePreview(c, dark, effectiveStyle) }) {
 						prefs := a.prefs
 						prefs.Appearance = option.value
 						a.changePreferences(c, prefs)
@@ -328,8 +358,8 @@ func (a *app) previewChoice(c ui.C, label string, width float32, selected bool, 
 	}).Clicked()
 }
 
-func (a *app) stylePreview(c ui.C, style ThemeStyle) {
-	candidate := newPalette(a.prefs.dark(), a.prefs.Accent, style, false)
+func (a *app) stylePreview(c ui.C, style ThemeStyle, dark bool) {
+	candidate := cachedPreviewPalette(dark, a.prefs.Accent, style)
 	ui.Row(c).Height(62).Radius(8).Clip().Background(candidate.Sidebar).Children(func() {
 		ui.Column(c).Width(38).Shrink(0).Gap(5).PadTop(10).PadLeft(8).Items(ui.Start).Children(func() {
 			ui.Row(c).Size(20, 4).Radius(2).Background(candidate.Primary)
@@ -351,8 +381,8 @@ func (a *app) stylePreview(c ui.C, style ThemeStyle) {
 	})
 }
 
-func (a *app) themePreview(c ui.C, dark bool) {
-	candidate := newPalette(dark, a.prefs.Accent, a.prefs.effectiveStyleAt(nowFunc()), false)
+func (a *app) themePreview(c ui.C, dark bool, effectiveStyle ThemeStyle) {
+	candidate := cachedPreviewPalette(dark, a.prefs.Accent, effectiveStyle)
 	canvas, sidebar, surface, text := candidate.Background, candidate.Sidebar, candidate.Surface, candidate.Foreground
 	bar := func(width float32, tint gfx.Color) {
 		ui.Row(c).Size(width, 4).Radius(2).Background(tint)

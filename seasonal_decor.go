@@ -1012,7 +1012,7 @@ func (a *app) drawChristmasLights(canvas *gfx.Canvas, rect gfx.Rect) {
 
 	phase := 0.0
 	if !a.prefs.ReduceMotion {
-		phase = float64(canvas.Now()) / float64(time.Second)
+		phase = float64(a.particleTime) / float64(time.Second)
 	}
 	bulbColors := [4]gfx.Color{
 		gfx.RGB24(0xf6d27a),
@@ -1048,6 +1048,54 @@ func (a *app) drawChristmasLights(canvas *gfx.Canvas, rect gfx.Rect) {
 	}
 }
 
+var (
+	stylePreviewPathsOnce sync.Once
+	previewWinterFrost    gfx.Path
+	previewHalloweenWeb   gfx.Path
+
+	previewSnowCapMu    sync.Mutex
+	previewSnowCapCache = map[int]gfx.Path{}
+)
+
+func getStylePreviewPaths() (winterFrost, halloweenWeb gfx.Path) {
+	stylePreviewPathsOnce.Do(func() {
+		previewWinterFrost = gfx.NewPath(18, 18,
+			gfx.MoveTo(17, 1), gfx.LineTo(9, 9),
+			gfx.MoveTo(13, 1), gfx.LineTo(6, 5),
+			gfx.MoveTo(17, 6), gfx.LineTo(12, 13),
+		)
+		previewHalloweenWeb = gfx.NewPath(18, 18,
+			gfx.MoveTo(18, 0), gfx.LineTo(3, 15),
+			gfx.MoveTo(18, 0), gfx.LineTo(9, 17),
+			gfx.MoveTo(18, 0), gfx.LineTo(1, 8),
+			gfx.MoveTo(8, 0), gfx.QuadTo(12, 6, 18, 10),
+		)
+	})
+	return previewWinterFrost, previewHalloweenWeb
+}
+
+func previewSnowCapPath(w float32) gfx.Path {
+	key := int(math.Round(float64(w)))
+	previewSnowCapMu.Lock()
+	if cached, ok := previewSnowCapCache[key]; ok {
+		previewSnowCapMu.Unlock()
+		return cached
+	}
+	previewSnowCapMu.Unlock()
+
+	p := gfx.NewPath(w, 3.2,
+		gfx.MoveTo(1.5, 3.2), gfx.QuadTo(w*0.35, 0.2, w*0.65, 1.0),
+		gfx.QuadTo(w*0.85, 0.3, w-1.5, 3.2), gfx.ClosePath(),
+	)
+	previewSnowCapMu.Lock()
+	if len(previewSnowCapCache) >= 32 {
+		clear(previewSnowCapCache)
+	}
+	previewSnowCapCache[key] = p
+	previewSnowCapMu.Unlock()
+	return p
+}
+
 // drawStylePreviewAccent adds a miniature seasonal hint to the Settings style preview tile.
 func drawStylePreviewAccent(canvas *gfx.Canvas, rect gfx.Rect, style ThemeStyle, dark bool) {
 	if rect.Width < 30 || rect.Height < 20 {
@@ -1063,16 +1111,10 @@ func drawStylePreviewAccent(canvas *gfx.Canvas, rect gfx.Rect, style ThemeStyle,
 		}
 		capRect := gfx.Rect{X: rect.X + 4, Y: rect.Y - 2, Width: max(0, rect.Width-8), Height: 3.2}
 		grad := gfx.LinearGradient{Start: gfx.Point{X: 0, Y: 0}, End: gfx.Point{X: 0, Y: 3.2}, From: topCol, To: botCol}
-		canvas.DrawPath(gfx.NewPath(capRect.Width, capRect.Height,
-			gfx.MoveTo(1.5, 3.2), gfx.QuadTo(capRect.Width*0.35, 0.2, capRect.Width*0.65, 1.0),
-			gfx.QuadTo(capRect.Width*0.85, 0.3, capRect.Width-1.5, 3.2), gfx.ClosePath(),
-		), capRect, gfx.PathStyle{FillGradient: &grad})
+		canvas.DrawPath(previewSnowCapPath(capRect.Width), capRect, gfx.PathStyle{FillGradient: &grad})
+		winterFrost, _ := getStylePreviewPaths()
 		tr := gfx.Rect{X: rect.X + rect.Width - 18, Y: rect.Y, Width: 18, Height: 18}
-		canvas.DrawPath(gfx.NewPath(18, 18,
-			gfx.MoveTo(17, 1), gfx.LineTo(9, 9),
-			gfx.MoveTo(13, 1), gfx.LineTo(6, 5),
-			gfx.MoveTo(17, 6), gfx.LineTo(12, 13),
-		), tr, gfx.PathStyle{Stroke: frostCol, StrokeWidth: 0.9, Cap: gfx.CapRound})
+		canvas.DrawPath(winterFrost, tr, gfx.PathStyle{Stroke: frostCol, StrokeWidth: 0.9, Cap: gfx.CapRound})
 	case styleSakuraSpring:
 		blossom := gfx.RGB24(0xf2a7be).WithAlpha(0.85)
 		if !dark {
@@ -1100,13 +1142,9 @@ func drawStylePreviewAccent(canvas *gfx.Canvas, rect gfx.Rect, style ThemeStyle,
 		if !dark {
 			web = gfx.RGB24(0x483666).WithAlpha(0.40)
 		}
+		_, halloweenWeb := getStylePreviewPaths()
 		tr := gfx.Rect{X: rect.X + rect.Width - 18, Y: rect.Y, Width: 18, Height: 18}
-		canvas.DrawPath(gfx.NewPath(18, 18,
-			gfx.MoveTo(18, 0), gfx.LineTo(3, 15),
-			gfx.MoveTo(18, 0), gfx.LineTo(9, 17),
-			gfx.MoveTo(18, 0), gfx.LineTo(1, 8),
-			gfx.MoveTo(8, 0), gfx.QuadTo(12, 6, 18, 10),
-		), tr, gfx.PathStyle{Stroke: web, StrokeWidth: 0.85, Cap: gfx.CapRound})
+		canvas.DrawPath(halloweenWeb, tr, gfx.PathStyle{Stroke: web, StrokeWidth: 0.85, Cap: gfx.CapRound})
 	case styleChristmas:
 		bulbs := [4]gfx.Color{gfx.RGB24(0xf6d27a), gfx.RGB24(0xe86666), gfx.RGB24(0x65c493), gfx.RGB24(0xfff2d2)}
 		for i := range 4 {
